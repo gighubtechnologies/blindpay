@@ -19,6 +19,7 @@ import { supabase } from "@/lib/supabaseClient";
  *
  * @typedef {Object} AuthContextValue
  * @property {SupabaseUser | null} user
+ * @property {"admin" | "customer"} role
  * @property {boolean} isAuthenticated
  * @property {boolean} isLoadingAuth
  * @property {string | null} authError
@@ -62,6 +63,8 @@ export const AuthProvider = ({ children }) => {
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
+  const [role, setRole] = useState("customer");
+
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
 
   const [authError, setAuthError] = useState(
@@ -72,6 +75,42 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     let mounted = true;
+    let latestUserId = null;
+
+    const applySessionUser = async (authUser) => {
+      if (!authUser) {
+        latestUserId = null;
+        if (mounted) {
+          setUser(null);
+          setRole("customer");
+          setIsAuthenticated(false);
+        }
+        return;
+      }
+
+      latestUserId = authUser.id;
+      if (mounted) {
+        setUser(authUser);
+        setRole("customer");
+        setIsAuthenticated(true);
+      }
+
+      // Roles are read from the server-controlled profiles table.
+      // A missing profile or query failure must never grant admin access.
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", authUser.id)
+        .maybeSingle();
+
+      if (profileError) {
+        console.error("Profile role lookup failed:", profileError);
+      }
+
+      if (mounted && latestUserId === authUser.id) {
+        setRole(profile?.role === "admin" ? "admin" : "customer");
+      }
+    };
 
     /**
      * Initialize the current Supabase authentication session.
@@ -110,10 +149,9 @@ export const AuthProvider = ({ children }) => {
          */
 
         if (mounted) {
-          setUser(session?.user ?? null);
-          setIsAuthenticated(Boolean(session?.user));
           setAuthError(null);
         }
+        await applySessionUser(session?.user ?? null);
       } catch (err) {
         console.error(
           "Auth Initialization Error:",
@@ -151,20 +189,21 @@ export const AuthProvider = ({ children }) => {
           return;
         }
 
-        setUser(session?.user ?? null);
+        if (event !== "INITIAL_SESSION") {
+          setIsLoadingAuth(true);
 
-        setIsAuthenticated(
-          Boolean(session?.user)
-        );
-
-        /*
-         * Clear previous errors whenever the
-         * authentication state changes successfully.
-         */
+          /*
+           * Defer the profile query until Supabase has finished its auth callback.
+           * This avoids awaiting another Supabase request inside the auth lock.
+           */
+          setTimeout(() => {
+            void applySessionUser(session?.user ?? null).finally(() => {
+              if (mounted) setIsLoadingAuth(false);
+            });
+          }, 0);
+        }
 
         setAuthError(null);
-
-        setIsLoadingAuth(false);
       }
     );
 
@@ -229,6 +268,17 @@ export const AuthProvider = ({ children }) => {
 
         throw new Error(message);
       }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", data.user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        console.error("Profile role lookup failed:", profileError);
+      }
+      setRole(profile?.role === "admin" ? "admin" : "customer");
 
       return {
         success: true,
@@ -382,7 +432,7 @@ export const AuthProvider = ({ children }) => {
        */
 
       setUser(null);
-
+      setRole("customer");
       setIsAuthenticated(false);
 
       setAuthError(null);
@@ -414,6 +464,7 @@ export const AuthProvider = ({ children }) => {
    */
   const contextValue = {
     user,
+    role,
     isAuthenticated,
     isLoadingAuth,
     authError,

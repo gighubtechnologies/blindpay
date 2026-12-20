@@ -97,12 +97,11 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
       entity_id: order.id,
       actor_email: "admin",
       actor_role: "admin",
-      details: JSON.stringify({
+      details: {
         amount: form.total_amount,
         currency: form.currency
-      }),
-      new_state: "pending_deposit",
-      created_at: new Date().toISOString()
+      },
+      new_state: "pending_deposit"
     });
 
     toast.success("Order created successfully");

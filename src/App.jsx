@@ -26,8 +26,8 @@ function RequireAuth({ children }) {
 }
 
 function AdminRoute({ children }) {
-  const { user } = useAuth();
-  if (user?.role !== "admin") return <Navigate to="/" replace />;
+  const { role } = useAuth();
+  if (role !== "admin") return <Navigate to="/" replace />;
   return children;
 }
 
@@ -51,7 +51,7 @@ function AuthenticatedApp() {
         <Route path="/customer" element={<CustomerPortal />} />
         <Route path="/provider" element={<ProviderPortal />} />
         <Route path="/admin" element={<AdminRoute><AdminPanel /></AdminRoute>} />
-        <Route path="/kyc" element={<AdminRoute><KYC /></AdminRoute>} />
+        <Route path="/kyc" element={<KYC />} />
         <Route path="*" element={<PageNotFound />} />
       </Route>
     </Routes>

@@ -9,6 +9,7 @@ import { calculateFees } from "../../lib/feeEngine";
 import { toast } from "sonner";
 import OrderTimeline from "./OrderTimeline";
 import FeeBreakdown from "../FeeBreakdown";
+import MobileMoneyPayment from "./MobileMoneyPayment";
 
 export default function OrderDetail({ order, onBack, onRefresh }) {
   const [transactions, setTransactions] = useState([]);
@@ -202,8 +203,12 @@ export default function OrderDetail({ order, onBack, onRefresh }) {
 
       <div className="flex flex-wrap gap-2">
         {order.status === "pending_deposit" && (
-          <Button onClick={simulateDeposit} size="sm">
-            <CheckCircle className="w-3.5 h-3.5" /> Simulate Deposit
+          <MobileMoneyPayment order={order} onRefresh={onRefresh} />
+        )}
+
+        {import.meta.env.DEV && order.status === "pending_deposit" && (
+          <Button onClick={simulateDeposit} size="sm" variant="outline">
+            <CheckCircle className="w-3.5 h-3.5" /> Simulate Deposit (dev only)
           </Button>
         )}
 

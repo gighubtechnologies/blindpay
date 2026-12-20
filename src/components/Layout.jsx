@@ -47,8 +47,8 @@ const navGroups = [
 export default function Layout() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const { user, role } = useAuth();
+  const isAdmin = role === "admin";
 
   return (
     <InactivityLock>
@@ -148,7 +148,7 @@ export default function Layout() {
             {user && (
               <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-xs font-mono text-primary">
                 <div className="w-1.5 h-1.5 rounded-full bg-primary" />
-                {user.role?.toUpperCase()} MODE
+                {role?.toUpperCase()} MODE
               </div>
             )}
             <NotificationCenter />

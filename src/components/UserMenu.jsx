@@ -10,7 +10,7 @@ import {
 import { UserCircle, LogOut, LogIn, User, ShieldCheck } from "lucide-react";
 
 export default function UserMenu() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, role, isAuthenticated } = useAuth();
 
   // 🔐 Supabase login (redirect to your login page)
   const handleLogin = () => {
@@ -49,7 +49,7 @@ export default function UserMenu() {
               <div className="flex items-center gap-1.5 pl-5 mt-1">
                 <ShieldCheck className="w-3 h-3 text-primary" />
                 <span className="text-[10px] font-mono text-primary uppercase">
-                  {user.role}
+                  {role}
                 </span>
               </div>
             </div>

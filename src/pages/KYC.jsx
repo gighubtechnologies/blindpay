@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
 import {
   Shield, Upload, CheckCircle, XCircle, Eye,
   ChevronDown, ChevronUp
@@ -7,23 +8,39 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
+} from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import KycBadge from "../components/KycBadge";
 import DownloadReportButton from "../components/DownloadReportButton";
-import { timeAgo } from "../lib/helpers";
 import { toast } from "sonner";
 
-function runAutoCheck(form) {
-  const flags = [];
-  if (!form.id_number || form.id_number.length < 6) flags.push("Invalid ID number");
-  if (!form.date_of_birth) flags.push("Missing date of birth");
-  if (!form.document_front_url) flags.push("No document uploaded");
-  return { passed: flags.length === 0, flags };
-}
+const EMPTY_FORM = {
+  full_name: "",
+  id_type: "national_id",
+  id_number: "",
+  date_of_birth: "",
+  nationality: "",
+  address: "",
+  document_front_path: "",
+  document_back_path: "",
+  selfie_path: "",
+};
+
+const FILE_FIELDS = [
+  { field: "document_front_path", label: "Front of ID", required: true },
+  { field: "document_back_path", label: "Back of ID", required: false },
+  { field: "selfie_path", label: "Selfie", required: false },
+];
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "application/pdf"];
 
 export default function KYC() {
+  const { user, role } = useAuth();
+  const isAdmin = role === "admin";
+
   const [submissions, setSubmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -31,22 +48,11 @@ export default function KYC() {
   const [expanded, setExpanded] = useState(null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState({});
+  const [signedFiles, setSignedFiles] = useState({});
   const [adminNotes, setAdminNotes] = useState("");
+  const [form, setForm] = useState(EMPTY_FORM);
 
-  const [form, setForm] = useState({
-    user_email: "",
-    full_name: "",
-    id_type: "national_id",
-    id_number: "",
-    date_of_birth: "",
-    nationality: "",
-    address: "",
-    document_front_url: "",
-    document_back_url: "",
-    selfie_url: "",
-  });
-
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
 
     const { data, error } = await supabase
@@ -55,165 +61,341 @@ export default function KYC() {
       .order("created_date", { ascending: false })
       .limit(100);
 
-    if (!error) setSubmissions(data);
+    if (error) {
+      toast.error("Could not load KYC submissions");
+      setSubmissions([]);
+    } else {
+      setSubmissions(data || []);
+    }
 
     setLoading(false);
-  }
+  }, []);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function uploadFile(file, field) {
-    setUploading(p => ({ ...p, [field]: true }));
-
-    const filePath = `kyc/${Date.now()}_${file.name}`;
-
-    const { error } = await supabase.storage
-      .from("kyc")
-      .upload(filePath, file);
-
-    if (error) {
-      toast.error("Upload failed");
-      setUploading(p => ({ ...p, [field]: false }));
+    if (!user?.id) {
+      toast.error("Please sign in before uploading documents");
       return;
     }
 
-    const { data } = supabase.storage
-      .from("kyc")
-      .getPublicUrl(filePath);
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      toast.error("Only JPG, PNG, and PDF files are allowed");
+      return;
+    }
 
-    setForm(p => ({ ...p, [field]: data.publicUrl }));
-    setUploading(p => ({ ...p, [field]: false }));
+    if (file.size > MAX_FILE_SIZE) {
+      toast.error("Each file must be 10 MB or smaller");
+      return;
+    }
 
-    toast.success("File uploaded");
+    setUploading(previous => ({ ...previous, [field]: true }));
+
+    try {
+      const safeName = file.name
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(-100);
+
+      const filePath = `${user.id}/${crypto.randomUUID()}_${safeName}`;
+
+      const { error } = await supabase.storage
+        .from("kyc")
+        .upload(filePath, file, {
+          contentType: file.type,
+          upsert: false,
+        });
+
+      if (error) throw error;
+
+      setForm(previous => ({ ...previous, [field]: filePath }));
+      toast.success("Document uploaded securely");
+    } catch (error) {
+      console.error("KYC upload failed:", error);
+      toast.error(error.message || "Document upload failed");
+    } finally {
+      setUploading(previous => ({ ...previous, [field]: false }));
+    }
   }
 
-  async function submitKyc() {
-    if (!form.user_email || !form.full_name || !form.id_number) {
-      toast.error("Email, full name, and ID number are required");
+  async function submitKyc(event) {
+    event.preventDefault();
+
+    if (!user?.id || !user?.email) {
+      toast.error("Your account information could not be verified");
+      return;
+    }
+
+    if (
+      !form.full_name.trim() ||
+      !form.id_number.trim() ||
+      !form.date_of_birth ||
+      !form.document_front_path
+    ) {
+      toast.error("Complete the required fields and upload the front of your ID");
       return;
     }
 
     setSaving(true);
 
-    const { passed, flags } = runAutoCheck(form);
+    const submission = {
+      user_id: user.id,
+      user_email: user.email,
+      full_name: form.full_name.trim(),
+      id_type: form.id_type,
+      id_number: form.id_number.trim(),
+      date_of_birth: form.date_of_birth,
+      nationality: form.nationality.trim() || null,
+      address: form.address.trim() || null,
+      document_front_path: form.document_front_path,
+      document_back_path: form.document_back_path || null,
+      selfie_path: form.selfie_path || null,
+    };
 
     const { error } = await supabase
       .from("kyc_submissions")
-      .insert([{
-        ...form,
-        status: passed ? "under_review" : "pending",
-        auto_check_passed: passed,
-        admin_notes: flags.length ? `Auto-check flags: ${flags.join(", ")}` : null,
-      }]);
+      .insert([submission]);
+
+    setSaving(false);
 
     if (error) {
-      toast.error("Failed to submit KYC");
-      setSaving(false);
+      console.error("KYC submission failed:", error);
+      toast.error(error.message || "KYC submission failed");
       return;
     }
 
-    toast.success("KYC submitted");
+    toast.success("Your KYC documents have been submitted");
     setShowForm(false);
-    setSaving(false);
+    setForm(EMPTY_FORM);
+    await load();
+  }
 
-    setForm({
-      user_email: "",
-      full_name: "",
-      id_type: "national_id",
-      id_number: "",
-      date_of_birth: "",
-      nationality: "",
-      address: "",
-      document_front_url: "",
-      document_back_url: "",
-      selfie_url: "",
-    });
+  async function toggleExpanded(submission) {
+    if (expanded === submission.id) {
+      setExpanded(null);
+      return;
+    }
 
-    load();
+    setExpanded(submission.id);
+
+    const paths = FILE_FIELDS
+      .map(item => ({
+        label: item.label,
+        path: submission[item.field],
+      }))
+      .filter(item => item.path);
+
+    const results = await Promise.all(
+      paths.map(async item => {
+        const { data, error } = await supabase.storage
+          .from("kyc")
+          .createSignedUrl(item.path, 300);
+
+        if (error) {
+          console.error("Could not create KYC document link:", error);
+          return { label: item.label, url: null };
+        }
+
+        return { label: item.label, url: data.signedUrl };
+      })
+    );
+
+    setSignedFiles(previous => ({
+      ...previous,
+      [submission.id]: results,
+    }));
   }
 
   async function updateStatus(id, status) {
+    setSaving(true);
+
     const { error } = await supabase
       .from("kyc_submissions")
       .update({
         status,
         verified_at: status === "verified" ? new Date().toISOString() : null,
-        admin_notes: adminNotes || null,
+        rejection_reason: status === "rejected" ? (adminNotes.trim() || "Please contact support for further guidance.") : null,
+        admin_notes: adminNotes.trim() || null,
       })
       .eq("id", id);
 
-    if (error) return toast.error("Update failed");
+    setSaving(false);
 
-    toast.success(`KYC ${status}`);
+    if (error) {
+      console.error("KYC review update failed:", error);
+      toast.error(error.message || "KYC review update failed");
+      return;
+    }
+
+    toast.success(`KYC ${status.replace("_", " ")}`);
     setReviewId(null);
     setAdminNotes("");
-    load();
+    await load();
   }
 
-  const reviewSub = submissions.find(s => s.id === reviewId);
+  const reviewSub = submissions.find(item => item.id === reviewId);
+  const latestSubmission = submissions[0];
+  const canSubmit = !isAdmin &&
+    (!latestSubmission || latestSubmission.status === "rejected");
 
   const stats = {
     total: submissions.length,
-    verified: submissions.filter(s => s.status === "verified").length,
-    pending: submissions.filter(s => ["pending", "under_review"].includes(s.status)).length,
-    rejected: submissions.filter(s => s.status === "rejected").length,
+    verified: submissions.filter(item => item.status === "verified").length,
+    pending: submissions.filter(item =>
+      ["pending", "under_review"].includes(item.status)
+    ).length,
+    rejected: submissions.filter(item => item.status === "rejected").length,
   };
 
   return (
     <div className="space-y-7">
-      <div className="flex justify-between">
-        <h1 className="text-2xl font-bold">KYC Verification</h1>
-        <Button onClick={() => setShowForm(true)}>
-          <Shield className="w-4 h-4" /> Submit KYC
-        </Button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">KYC Verification</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            {isAdmin
+              ? "Review customer identity verification submissions."
+              : "Submit your identity documents to verify your account."}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <DownloadReportButton type="kyc" data={submissions} />
+          )}
+          {canSubmit && (
+            <Button onClick={() => setShowForm(true)}>
+              <Shield className="w-4 h-4 mr-2" />
+              Submit KYC
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {Object.entries(stats).map(([k, v]) => (
-          <div key={k} className="p-4 border rounded-xl">
-            <p className="text-xs text-muted-foreground">{k}</p>
-            <p className="text-xl font-bold">{v}</p>
-          </div>
-        ))}
-      </div>
+      {isAdmin ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {Object.entries(stats).map(([key, value]) => (
+            <div key={key} className="p-4 border rounded-xl">
+              <p className="text-xs text-muted-foreground capitalize">{key}</p>
+              <p className="text-xl font-bold">{value}</p>
+            </div>
+          ))}
+        </div>
+      ) : latestSubmission ? (
+        <div className="border rounded-xl p-4 space-y-2">
+          <p className="font-semibold">Your latest verification</p>
+          <KycBadge status={latestSubmission.status} />
+          <p className="text-sm text-muted-foreground">
+            Submitted: {new Date(latestSubmission.created_date).toLocaleString()}
+          </p>
+          {latestSubmission.rejection_reason && (
+            <p className="text-sm text-red-500">
+              Reason: {latestSubmission.rejection_reason}
+            </p>
+          )}
+          {latestSubmission.status === "verified" && (
+            <p className="text-sm text-emerald-600">
+              Your identity has been verified.
+            </p>
+          )}
+          {latestSubmission.status === "under_review" && (
+            <p className="text-sm text-muted-foreground">
+              Your documents are being reviewed.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="border rounded-xl p-5 space-y-2">
+          <KycBadge status="none" />
+          <p className="text-sm text-muted-foreground">
+            You have not submitted your identity documents yet.
+          </p>
+        </div>
+      )}
 
-      {/* List */}
       {loading ? (
-        <div className="text-center py-6">Loading...</div>
+        <div className="text-center py-8 text-muted-foreground">
+          Loading KYC submissions...
+        </div>
+      ) : submissions.length === 0 ? (
+        <div className="border rounded-xl p-8 text-center text-muted-foreground">
+          No KYC submissions found.
+        </div>
       ) : (
         <div className="space-y-3">
-          {submissions.map(s => (
-            <div key={s.id} className="border rounded-xl p-4">
-              <div className="flex justify-between cursor-pointer"
-                   onClick={() => setExpanded(expanded === s.id ? null : s.id)}>
-                <div>
-                  <p className="font-semibold">{s.full_name}</p>
-                  <KycBadge status={s.status} />
+          {submissions.map(submission => (
+            <div key={submission.id} className="border rounded-xl p-4">
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+                onClick={() => toggleExpanded(submission)}
+              >
+                <div className="space-y-1">
+                  <p className="font-semibold">{submission.full_name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isAdmin ? submission.user_email : submission.id_type}
+                  </p>
+                  <KycBadge status={submission.status} />
                 </div>
 
-                <div className="flex gap-2">
-                  {["pending", "under_review"].includes(s.status) && (
-                    <Button size="sm" onClick={(e) => { e.stopPropagation(); setReviewId(s.id); }}>
-                      Review
-                    </Button>
-                  )}
-                  {expanded === s.id ? <ChevronUp /> : <ChevronDown />}
+                <div className="flex items-center gap-2">
+                  {isAdmin &&
+                    ["pending", "under_review"].includes(submission.status) && (
+                      <Button
+                        size="sm"
+                        onClick={event => {
+                          event.stopPropagation();
+                          setReviewId(submission.id);
+                        }}
+                      >
+                        Review
+                      </Button>
+                    )}
+                  {expanded === submission.id
+                    ? <ChevronUp />
+                    : <ChevronDown />}
                 </div>
               </div>
 
-              {expanded === s.id && (
-                <div className="mt-3 space-y-2 text-sm">
-                  <p>Email: {s.user_email}</p>
-                  <p>ID: {s.id_type} — {s.id_number}</p>
+              {expanded === submission.id && (
+                <div className="mt-4 pt-3 border-t space-y-2 text-sm">
+                  <p>Email: {submission.user_email}</p>
+                  <p>Full name: {submission.full_name}</p>
+                  <p>ID type: {submission.id_type}</p>
+                  <p>ID number: {submission.id_number}</p>
+                  <p>Date of birth: {submission.date_of_birth}</p>
+                  <p>Nationality: {submission.nationality || "Not provided"}</p>
+                  <p>Address: {submission.address || "Not provided"}</p>
 
-                  {["document_front_url", "document_back_url", "selfie_url"].map(field =>
-                    s[field] && (
-                      <a key={field} href={s[field]} target="_blank" className="text-primary text-xs flex gap-1">
-                        <Eye className="w-3 h-3" /> View {field}
-                      </a>
-                    )
-                  )}
+                  <div className="pt-2 space-y-2">
+                    <p className="font-semibold">Uploaded documents</p>
+                    {(signedFiles[submission.id] || []).map(file => (
+                      <div key={file.label}>
+                        {file.url ? (
+                          <a
+                            href={file.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-primary text-xs inline-flex items-center gap-2"
+                          >
+                            <Eye className="w-3 h-3" />
+                            View {file.label}
+                          </a>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            {file.label}: Unable to create secure link
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                    {!(signedFiles[submission.id] || []).length && (
+                      <p className="text-xs text-muted-foreground">
+                        {FILE_FIELDS.some(item => submission[item.field])
+                          ? "Preparing secure document links..."
+                          : "No documents attached."}
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -221,29 +403,182 @@ export default function KYC() {
         </div>
       )}
 
-      {/* Review Dialog */}
-      <Dialog open={!!reviewId} onOpenChange={() => setReviewId(null)}>
+      <Dialog open={showForm} onOpenChange={setShowForm}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Submit identity verification</DialogTitle>
+          </DialogHeader>
+
+          <form onSubmit={submitKyc} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="kyc-full-name">Full legal name *</Label>
+              <Input
+                id="kyc-full-name"
+                value={form.full_name}
+                onChange={event => setForm(previous => ({
+                  ...previous, full_name: event.target.value
+                }))}
+                required
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="kyc-id-type">Identification type *</Label>
+              <select
+                id="kyc-id-type"
+                value={form.id_type}
+                onChange={event => setForm(previous => ({
+                  ...previous, id_type: event.target.value
+                }))}
+                className="w-full h-10 rounded-md border border-input bg-background px-3 text-sm"
+                required
+              >
+                <option value="national_id">National ID</option>
+                <option value="passport">Passport</option>
+                <option value="driving_permit">Driving permit</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="kyc-id-number">ID number *</Label>
+              <Input
+                id="kyc-id-number"
+                value={form.id_number}
+                onChange={event => setForm(previous => ({
+                  ...previous, id_number: event.target.value
+                }))}
+                required
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="kyc-dob">Date of birth *</Label>
+              <Input
+                id="kyc-dob"
+                type="date"
+                value={form.date_of_birth}
+                onChange={event => setForm(previous => ({
+                  ...previous, date_of_birth: event.target.value
+                }))}
+                required
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="kyc-nationality">Nationality</Label>
+              <Input
+                id="kyc-nationality"
+                value={form.nationality}
+                onChange={event => setForm(previous => ({
+                  ...previous, nationality: event.target.value
+                }))}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="kyc-address">Residential address</Label>
+              <Textarea
+                id="kyc-address"
+                value={form.address}
+                onChange={event => setForm(previous => ({
+                  ...previous, address: event.target.value
+                }))}
+              />
+            </div>
+
+            {FILE_FIELDS.map(item => (
+              <div key={item.field} className="space-y-2">
+                <Label htmlFor={item.field}>
+                  {item.label}{item.required ? " *" : ""}
+                </Label>
+                <Input
+                  id={item.field}
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.pdf"
+                  disabled={uploading[item.field]}
+                  onChange={event => {
+                    const file = event.target.files?.[0];
+                    if (file) uploadFile(file, item.field);
+                    event.target.value = "";
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {uploading[item.field]
+                    ? "Uploading..."
+                    : form[item.field]
+                      ? "Document uploaded"
+                      : "JPG, PNG, or PDF. Maximum 10 MB."}
+                </p>
+              </div>
+            ))}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowForm(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={
+                  saving ||
+                  Object.values(uploading).some(Boolean) ||
+                  !form.document_front_path
+                }
+              >
+                <Upload className="w-4 h-4 mr-2" />
+                {saving ? "Submitting..." : "Submit documents"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!reviewId}
+        onOpenChange={open => {
+          if (!open) {
+            setReviewId(null);
+            setAdminNotes("");
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Review KYC</DialogTitle>
+            <DialogTitle>Review KYC submission</DialogTitle>
           </DialogHeader>
 
           {reviewSub && (
             <div className="space-y-3">
-              <p>{reviewSub.full_name}</p>
+              <p className="font-semibold">{reviewSub.full_name}</p>
+              <p className="text-sm text-muted-foreground">
+                {reviewSub.user_email}
+              </p>
 
               <Textarea
-                placeholder="Admin notes"
+                placeholder="Admin notes or rejection reason"
                 value={adminNotes}
-                onChange={e => setAdminNotes(e.target.value)}
+                onChange={event => setAdminNotes(event.target.value)}
               />
 
-              <div className="flex gap-2">
-                <Button variant="destructive" onClick={() => updateStatus(reviewId, "rejected")}>
-                  <XCircle className="w-4 h-4" /> Reject
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="destructive"
+                  disabled={saving}
+                  onClick={() => updateStatus(reviewId, "rejected")}
+                >
+                  <XCircle className="w-4 h-4 mr-2" />
+                  Reject
                 </Button>
-                <Button onClick={() => updateStatus(reviewId, "verified")}>
-                  <CheckCircle className="w-4 h-4" /> Verify
+                <Button
+                  disabled={saving}
+                  onClick={() => updateStatus(reviewId, "verified")}
+                >
+                  <CheckCircle className="w-4 h-4 mr-2" />
+                  Verify
                 </Button>
               </div>
             </div>

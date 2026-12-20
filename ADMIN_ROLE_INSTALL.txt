@@ -1,0 +1,33 @@
+BLINDPAY ADMIN ROLE UPDATE
+
+WHAT THIS UPDATE DOES
+- Reads the application role from public.profiles, not user-editable Auth user_metadata.
+- Makes /admin and /kyc routes require role=admin.
+- Shows admin-only navigation only to admins.
+- Keeps ordinary accounts on the customer role by default.
+
+LIVE DATABASE
+The profiles table, RLS policy, user backfill, new-user trigger, and approved admin assignment have already been applied to the live BlindPay Supabase project. The approved administrator is wandageijoshua@gmail.com.
+Do NOT run the SQL migration manually against the live project again. It is included in source control for migration history and future environment setup.
+
+INSTALL INTO YOUR EXISTING LOCAL REPOSITORY
+1. Make sure you are in your existing ~/blindpay repository in Git Bash.
+2. Keep a copy of the four existing files before replacing them:
+   cp src/App.jsx src/App.jsx.before-admin
+   cp src/lib/AuthContext.jsx src/lib/AuthContext.jsx.before-admin
+   cp src/components/Layout.jsx src/components/Layout.jsx.before-admin
+   cp src/components/UserMenu.jsx src/components/UserMenu.jsx.before-admin
+3. Extract this ZIP into the repository root, allowing it to replace matching files. It does not contain or replace your payment files.
+4. Check the changes:
+   git status --short
+   git diff -- src/App.jsx src/lib/AuthContext.jsx src/components/Layout.jsx src/components/UserMenu.jsx
+5. Install dependencies and validate:
+   npm ci
+   npm run lint
+   npm run build
+6. Do not deploy until lint and build pass and the administrator can sign in and see the Admin Panel and KYC Verification links.
+
+IMPORTANT
+- Do not run XenFi Edge Functions or the XenFi payment migration as part of this admin update.
+- This update only fixes application role resolution and admin navigation/route gating. It does not yet secure wallet, order, transaction, or payout mutations.
+- Do not commit, push, or deploy until you have reviewed the diff and confirmed tests pass.
