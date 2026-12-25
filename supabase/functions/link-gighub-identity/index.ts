@@ -105,6 +105,7 @@ Deno.serve(async (req: Request) => {
 
   const gighub = createClient(gighubUrl, gighubAnonKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { headers: { Authorization: `Bearer ${gighubToken}` } },
   });
 
   const { data: gighubAuth, error: gighubAuthError } = await gighub.auth.getUser(gighubToken);
