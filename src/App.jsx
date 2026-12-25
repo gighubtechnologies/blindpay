@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import Orders from "./pages/Orders";
 import Transactions from "./pages/Transactions";
 import Wallets from "./pages/Wallets";
+import CustomerWallet from "./pages/CustomerWallet";
 import Disputes from "./pages/Disputes";
 import AuditLog from "./pages/AuditLog";
 import AdminPanel from "./pages/AdminPanel";
@@ -45,6 +46,7 @@ function AuthenticatedApp() {
         <Route path="/orders" element={<Orders />} />
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/wallets" element={<Wallets />} />
+        <Route path="/my-wallet" element={<CustomerWallet />} />
         <Route path="/disputes" element={<Disputes />} />
         <Route path="/audit-log" element={<AuditLog />} />
         <Route path="/analytics" element={<Analytics />} />
