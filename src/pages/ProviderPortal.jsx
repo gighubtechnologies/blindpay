@@ -143,7 +143,7 @@ export default function ProviderPortal() {
       <Button
         onClick={() => setView("withdraw")}
         className="w-full h-12"
-        disabled={!wallet || wallet.status !== "active" || Number(wallet.balance || 0) <= 0}
+        disabled={!wallet || wallet.status !== "active"}
       >
         <ArrowUpRight className="mr-2 h-4 w-4" /> Withdraw Funds
       </Button>
