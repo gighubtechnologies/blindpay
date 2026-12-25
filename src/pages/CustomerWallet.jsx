@@ -42,7 +42,7 @@ export default function CustomerWallet() {
     try {
       const { data: walletData, error: walletError } = await supabase
         .from("wallets")
-        .select("id,user_id,balance,locked_balance,total_received,total_sent,currency,status,frozen_reason,created_at")
+        .select("id,user_id,balance,locked_balance,total_received,total_sent,currency,status,frozen_reason,created_date")
         .eq("user_id", user.id)
         .maybeSingle();
 
