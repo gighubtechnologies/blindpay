@@ -221,3 +221,73 @@ $$;
 
 revoke all on function public.transfer_wallet(text,numeric,text,text,text) from public, anon;
 grant execute on function public.transfer_wallet(text,numeric,text,text,text) to authenticated;
+
+-- Move core application policies to the private admin helper.
+-- This avoids depending on public.is_admin() after it is revoked.
+
+drop policy if exists orders_read_access on public.orders;
+create policy orders_read_access
+on public.orders for select to authenticated
+using (
+  private.is_admin()
+  or customer_email = (select auth.jwt() ->> 'email')
+  or exists (
+    select 1
+    from public.wallets w
+    where w.user_id = (select auth.uid())
+      and w.id = any(provider_chain)
+  )
+);
+
+drop policy if exists orders_admin_write on public.orders;
+create policy orders_admin_write
+on public.orders for all to authenticated
+using (private.is_admin())
+with check (private.is_admin());
+
+drop policy if exists audit_logs_admin_access on public.audit_logs;
+create policy audit_logs_admin_access
+on public.audit_logs for all to authenticated
+using (private.is_admin())
+with check (private.is_admin());
+
+drop policy if exists disputes_read_access on public.disputes;
+create policy disputes_read_access
+on public.disputes for select to authenticated
+using (
+  private.is_admin()
+  or raised_by = (select auth.jwt() ->> 'email')
+  or exists (
+    select 1
+    from public.orders o
+    where o.id = disputes.order_id
+      and o.customer_email = (select auth.jwt() ->> 'email')
+  )
+);
+
+drop policy if exists disputes_admin_write on public.disputes;
+create policy disputes_admin_write
+on public.disputes for all to authenticated
+using (private.is_admin())
+with check (private.is_admin());
+
+drop policy if exists notifications_read_access on public.notifications;
+create policy notifications_read_access
+on public.notifications for select to authenticated
+using (
+  private.is_admin()
+  or target_email is null
+  or target_email = (select auth.jwt() ->> 'email')
+);
+
+drop policy if exists notifications_update_access on public.notifications;
+create policy notifications_update_access
+on public.notifications for update to authenticated
+using (
+  private.is_admin()
+  or target_email = (select auth.jwt() ->> 'email')
+)
+with check (
+  private.is_admin()
+  or target_email = (select auth.jwt() ->> 'email')
+);

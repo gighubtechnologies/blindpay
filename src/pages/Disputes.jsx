@@ -1,17 +1,9 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import {
-  AlertTriangle, Plus, CheckCircle, Upload, Eye,
-  ChevronDown, ChevronUp, Scale
+import { Plus, Upload, Eye
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import StatusBadge from "../components/StatusBadge";
-import { timeAgo } from "../lib/helpers";
 import { toast } from "sonner";
 
 const CATEGORIES = ["non_delivery", "wrong_amount", "unauthorized", "quality_issue", "fraud_suspicion", "other"];

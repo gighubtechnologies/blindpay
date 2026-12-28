@@ -49,45 +49,37 @@ export default function Wallets() {
   }, []);
 
   async function createWallet() {
-    if (!form.provider_name) {
+    const providerName = form.provider_name.trim();
+    const providerEmail = form.provider_email.trim().toLowerCase();
+
+    if (!providerName) {
       toast.error("Provider name required");
+      return;
+    }
+
+    if (!providerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(providerEmail)) {
+      toast.error("Enter the provider's valid BlindPay account email");
       return;
     }
 
     setSaving(true);
 
-    const { data, error } = await supabase.from("wallets").insert([
-      {
-        ...form,
-        balance: 0,
-        locked_balance: 0,
-        total_received: 0,
-        total_sent: 0,
-        status: "active",
-      },
-    ]).select().single();
+    const { error } = await supabase.rpc("admin_link_provider_wallet", {
+      p_provider_email: providerEmail,
+      p_provider_name: providerName,
+      p_currency: form.currency,
+      p_payout_method: form.payout_method,
+      p_payout_details: form.payout_details.trim() || null,
+    });
 
     if (error) {
       console.error(error);
-      toast.error("Failed to create wallet");
+      toast.error(error.message || "Failed to link provider wallet");
       setSaving(false);
       return;
     }
 
-    // Audit log
-    await supabase.from("audit_logs").insert([
-      {
-        action: "wallet_created",
-        entity_type: "wallet",
-        entity_id: data.id,
-        actor_email: "admin",
-        actor_role: "admin",
-        details: JSON.stringify({ name: form.provider_name }),
-      },
-    ]);
-
-    toast.success("Wallet created");
-
+    toast.success("Provider wallet linked successfully");
     setSaving(false);
     setShowCreate(false);
     setForm({
@@ -99,41 +91,25 @@ export default function Wallets() {
       payout_details: "",
     });
 
-    load();
+    await load();
   }
 
   async function toggleFreeze(wallet) {
     const newStatus = wallet.status === "frozen" ? "active" : "frozen";
 
-    const { error } = await supabase
-      .from("wallets")
-      .update({
-        status: newStatus,
-        frozen_reason: newStatus === "frozen" ? "Admin freeze" : "",
-      })
-      .eq("id", wallet.id);
+    const { error } = await supabase.rpc("admin_set_wallet_status", {
+      p_wallet_id: wallet.id,
+      p_new_status: newStatus,
+    });
 
     if (error) {
       console.error(error);
-      toast.error("Failed to update wallet");
+      toast.error(error.message || "Failed to update wallet");
       return;
     }
 
-    await supabase.from("audit_logs").insert([
-      {
-        action: newStatus === "frozen" ? "wallet_frozen" : "wallet_unfrozen",
-        entity_type: "wallet",
-        entity_id: wallet.id,
-        actor_email: "admin",
-        actor_role: "admin",
-        previous_state: wallet.status,
-        new_state: newStatus,
-      },
-    ]);
-
     toast.success(newStatus === "frozen" ? "Wallet frozen" : "Wallet unfrozen");
-
-    load();
+    await load();
   }
 
   return (
@@ -236,7 +212,7 @@ export default function Wallets() {
             </div>
 
             <div>
-              <Label>Email</Label>
+              <Label>Provider BlindPay Email *</Label>
               <Input
                 value={form.provider_email}
                 onChange={(e) =>
@@ -249,19 +225,12 @@ export default function Wallets() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Type</Label>
-                <Select
-                  value={form.provider_type}
-                  onValueChange={(v) =>
-                    setForm((p) => ({ ...p, provider_type: v }))
-                  }
-                >
+                <Select value="provider" disabled>
                   <SelectTrigger className="bg-secondary">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="escrow_master">Escrow Master</SelectItem>
                     <SelectItem value="provider">Provider</SelectItem>
-                    <SelectItem value="customer_refund">Customer Refund</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

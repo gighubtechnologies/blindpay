@@ -18,7 +18,7 @@ import { supabase } from "@/lib/supabaseClient";
  * Authentication context value.
  *
  * @typedef {Object} AuthContextValue
- * @property {SupabaseUser | null} user
+ * @property {(SupabaseUser & { role: string, full_name?: string }) | null} user
  * @property {boolean} isAuthenticated
  * @property {boolean} isLoadingAuth
  * @property {string | null} authError
@@ -72,6 +72,67 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     let mounted = true;
+    let profileLoadVersion = 0;
+
+    /**
+     * Load the application profile for an authenticated user.
+     * The database remains the source of truth for the user's role.
+     *
+     * @param {SupabaseUser} authUser
+     * @returns {Promise<void>}
+     */
+    const loadProfileUser = async (authUser) => {
+      const requestVersion = ++profileLoadVersion;
+
+      try {
+        const { data: profile, error } = await supabase
+          .from("profiles")
+          .select("role, full_name")
+          .eq("id", authUser.id)
+          .maybeSingle();
+
+        if (!mounted || requestVersion !== profileLoadVersion) {
+          return;
+        }
+
+        if (error) {
+          console.error("Profile Load Error:", error);
+          setAuthError(error.message);
+        }
+
+        setUser({
+          ...authUser,
+          role: profile?.role ?? "customer",
+          full_name:
+            profile?.full_name ??
+            authUser.user_metadata?.full_name ??
+            "",
+        });
+
+        setIsAuthenticated(true);
+      } catch (err) {
+        if (!mounted || requestVersion !== profileLoadVersion) {
+          return;
+        }
+
+        console.error("Profile Load Exception:", err);
+
+        setUser({
+          ...authUser,
+          role: "customer",
+          full_name: authUser.user_metadata?.full_name ?? "",
+        });
+
+        setIsAuthenticated(true);
+        setAuthError(
+          err instanceof Error ? err.message : "Unable to load user profile"
+        );
+      } finally {
+        if (mounted && requestVersion === profileLoadVersion) {
+          setIsLoadingAuth(false);
+        }
+      }
+    };
 
     /**
      * Initialize the current Supabase authentication session.
@@ -110,9 +171,15 @@ export const AuthProvider = ({ children }) => {
          */
 
         if (mounted) {
-          setUser(session?.user ?? null);
-          setIsAuthenticated(Boolean(session?.user));
           setAuthError(null);
+
+          if (session?.user) {
+            await loadProfileUser(session.user);
+          } else {
+            profileLoadVersion++;
+            setUser(null);
+            setIsAuthenticated(false);
+          }
         }
       } catch (err) {
         console.error(
@@ -151,20 +218,31 @@ export const AuthProvider = ({ children }) => {
           return;
         }
 
-        setUser(session?.user ?? null);
-
-        setIsAuthenticated(
-          Boolean(session?.user)
-        );
-
         /*
-         * Clear previous errors whenever the
-         * authentication state changes successfully.
+         * Invalidate older profile requests whenever the session changes.
+         * Do not query Supabase directly inside this auth callback.
          */
 
+        profileLoadVersion++;
         setAuthError(null);
 
-        setIsLoadingAuth(false);
+        if (!session?.user) {
+          setUser(null);
+          setIsAuthenticated(false);
+          setIsLoadingAuth(false);
+          return;
+        }
+
+        setIsLoadingAuth(true);
+
+        /*
+         * Defer the profile query until after the auth callback returns.
+         */
+        Promise.resolve().then(() => {
+          if (mounted) {
+            return loadProfileUser(session.user);
+          }
+        });
       }
     );
 
