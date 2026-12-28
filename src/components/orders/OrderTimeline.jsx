@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
 import { CheckCircle, XCircle, Clock, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,131 +9,16 @@ import { toast } from "sonner";
 export default function OrderTimeline({ transactions, walletMap, orderId, onRefresh }) {
   const [rejectionReason, setRejectionReason] = useState("");
 
-  async function approveTx(tx) {
-    try {
-      // 1. Move funds (wallet updates)
-      if (tx.from_wallet_id) {
-        const fromW = walletMap[tx.from_wallet_id];
-        if (fromW) {
-          await supabase
-            .from("wallets")
-            .update({
-              locked_balance: Math.max((fromW.locked_balance || 0) - tx.amount, 0),
-              total_sent: (fromW.total_sent || 0) + tx.amount,
-            })
-            .eq("id", fromW.id);
-        }
-      }
-
-      if (tx.to_wallet_id) {
-        const toW = walletMap[tx.to_wallet_id];
-        if (toW) {
-          await supabase
-            .from("wallets")
-            .update({
-              balance: (toW.balance || 0) + tx.amount,
-              total_received: (toW.total_received || 0) + tx.amount,
-            })
-            .eq("id", toW.id);
-        }
-      }
-
-      // 2. Update transaction
-      const { error: txError } = await supabase
-        .from("transactions")
-        .update({
-          status: "completed",
-          approved_by: "admin",
-          approved_at: new Date().toISOString(),
-        })
-        .eq("id", tx.id);
-
-      if (txError) throw txError;
-
-      // 3. Get latest order
-      const { data: order, error: orderError } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("id", orderId)
-        .single();
-
-      if (orderError) throw orderError;
-
-      // 4. Advance stage
-      const chain = order.provider_chain || [];
-      const nextStage = (order.current_stage || 0) + 1;
-      const newStatus =
-        nextStage >= chain.length ? "pending_final_approval" : "in_transit";
-
-      await supabase
-        .from("orders")
-        .update({
-          current_stage: nextStage,
-          status: newStatus,
-        })
-        .eq("id", orderId);
-
-      // 5. Audit log
-      await supabase.from("audit_logs").insert([
-        {
-          action: "transfer_approved",
-          entity_type: "transaction",
-          entity_id: tx.id,
-          actor_email: "admin",
-          actor_role: "admin",
-          details: {
-            amount: tx.amount,
-            from: tx.from_provider,
-            to: tx.to_provider,
-          },
-          previous_state: "pending_approval",
-          new_state: "completed",
-        },
-      ]);
-
-      toast.success("Transaction approved and funds moved");
-      onRefresh();
-    } catch (err) {
-      console.error(err);
-      toast.error("Approval failed");
-    }
+  // Financial state transitions must run through an authenticated,
+  // server-authorised BlindPay operation with row locks and an audit record.
+  // The live database schema has not yet been migrated to that contract, so
+  // approvals remain disabled rather than performing partial browser writes.
+  async function approveTx() {
+    toast.error("Approvals are temporarily disabled until the secure server-side escrow workflow is deployed.");
   }
 
-  async function rejectTx(tx) {
-    try {
-      // 1. Update transaction
-      const { error } = await supabase
-        .from("transactions")
-        .update({
-          status: "rejected",
-          rejected_by: "admin",
-          rejection_reason: rejectionReason || "Rejected by admin",
-        })
-        .eq("id", tx.id);
-
-      if (error) throw error;
-
-      // 2. Audit log
-      await supabase.from("audit_logs").insert([
-        {
-          action: "transfer_rejected",
-          entity_type: "transaction",
-          entity_id: tx.id,
-          actor_email: "admin",
-          actor_role: "admin",
-          details: { reason: rejectionReason },
-          previous_state: "pending_approval",
-          new_state: "rejected",
-        },
-      ]);
-
-      toast.success("Transaction rejected");
-      setRejectionReason("");
-      onRefresh();
-    } catch (err) {
-      console.error(err);
-      toast.error("Rejection failed");
-    }
+  async function rejectTx() {
+    toast.error("Rejections are temporarily disabled until the secure server-side escrow workflow is deployed.");
   }
 
   return (

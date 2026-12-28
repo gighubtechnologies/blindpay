@@ -8,165 +8,158 @@ import {
 import { supabase } from "@/lib/supabaseClient";
 
 /**
- * Supabase types.
- *
  * @typedef {import("@supabase/supabase-js").User} SupabaseUser
  * @typedef {import("@supabase/supabase-js").Session} SupabaseSession
+ * @typedef {SupabaseUser & { role: string, full_name?: string }} AppUser
  */
 
 /**
- * Authentication context value.
- *
  * @typedef {Object} AuthContextValue
- * @property {SupabaseUser | null} user
- * @property {"admin" | "customer"} role
+ * @property {AppUser | null} user
+ * @property {string} role
  * @property {boolean} isAuthenticated
  * @property {boolean} isLoadingAuth
  * @property {string | null} authError
- * @property {(email: string, password: string) => Promise<{
- *   success: true,
- *   user: SupabaseUser,
- *   session: SupabaseSession | null
- * }>} login
- * @property {(fullName: string, email: string, password: string) => Promise<{
- *   success: true,
- *   user: SupabaseUser,
- *   session: SupabaseSession | null,
- *   needsEmailConfirmation: boolean
- * }>} signup
+ * @property {(email: string, password: string) => Promise<{success: true, user: SupabaseUser, session: SupabaseSession | null}>} login
+ * @property {(fullName: string, email: string, password: string) => Promise<{success: true, user: SupabaseUser, session: SupabaseSession | null, needsEmailConfirmation: boolean}>} signup
  * @property {() => Promise<void>} logout
  */
 
-/**
- * Auth context.
- *
- * The context starts as null because the actual value is provided
- * by AuthProvider below.
- *
- * @type {import("react").Context<AuthContextValue | null>}
- */
 const AuthContext = createContext(
   /** @type {AuthContextValue | null} */ (null)
 );
 
 /**
- * Authentication provider.
- *
  * @param {{ children: import("react").ReactNode }} props
  */
 export const AuthProvider = ({ children }) => {
-  /* ---------------- STATE ---------------- */
-
   const [user, setUser] = useState(
-    /** @type {SupabaseUser | null} */ (null)
+    /** @type {AppUser | null} */ (null)
   );
 
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-
   const [role, setRole] = useState("customer");
-
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
-
   const [authError, setAuthError] = useState(
     /** @type {string | null} */ (null)
   );
 
-  /* ---------------- INITIALIZE AUTH ---------------- */
-
   useEffect(() => {
     let mounted = true;
-    let latestUserId = null;
+    let profileLoadVersion = 0;
 
+    /**
+     * Apply an authentication session and load its database profile.
+     * The profiles table is the source of truth for application roles.
+     *
+     * @param {SupabaseUser | null} authUser
+     */
     const applySessionUser = async (authUser) => {
+      const requestVersion = ++profileLoadVersion;
+
       if (!authUser) {
-        latestUserId = null;
         if (mounted) {
           setUser(null);
           setRole("customer");
           setIsAuthenticated(false);
+          setAuthError(null);
+          setIsLoadingAuth(false);
         }
         return;
       }
 
-      latestUserId = authUser.id;
-      if (mounted) {
-        setUser(authUser);
-        setRole("customer");
+      if (!mounted) return;
+
+      setIsLoadingAuth(true);
+      setRole("customer");
+      setIsAuthenticated(false);
+
+      try {
+        const { data: profile, error } = await supabase
+          .from("profiles")
+          .select("role, full_name")
+          .eq("id", authUser.id)
+          .maybeSingle();
+
+        if (!mounted || requestVersion !== profileLoadVersion) {
+          return;
+        }
+
+        if (error) {
+          console.error("Profile Load Error:", error);
+        }
+
+        // Never grant admin access based on client metadata.
+        const appRole = profile?.role ?? "customer";
+
+        setRole(appRole);
+        setUser({
+          ...authUser,
+          role: appRole,
+          full_name:
+            profile?.full_name ??
+            authUser.user_metadata?.full_name ??
+            "",
+        });
+
         setIsAuthenticated(true);
-      }
+        setAuthError(null);
+      } catch (err) {
+        if (!mounted || requestVersion !== profileLoadVersion) {
+          return;
+        }
 
-      // Roles are read from the server-controlled profiles table.
-      // A missing profile or query failure must never grant admin access.
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", authUser.id)
-        .maybeSingle();
+        console.error("Profile Load Exception:", err);
 
-      if (profileError) {
-        console.error("Profile role lookup failed:", profileError);
-      }
+        setRole("customer");
+        setUser({
+          ...authUser,
+          role: "customer",
+          full_name: authUser.user_metadata?.full_name ?? "",
+        });
 
-      if (mounted && latestUserId === authUser.id) {
-        setRole(profile?.role === "admin" ? "admin" : "customer");
+        setIsAuthenticated(true);
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load user profile"
+        );
+      } finally {
+        if (mounted && requestVersion === profileLoadVersion) {
+          setIsLoadingAuth(false);
+        }
       }
     };
 
     /**
-     * Initialize the current Supabase authentication session.
-     *
-     * @returns {Promise<void>}
+     * Initialize the current Supabase session.
      */
     const initializeAuth = async () => {
       try {
-        setIsLoadingAuth(true);
-
         const {
           data: { session },
           error,
         } = await supabase.auth.getSession();
 
         if (error) {
-          console.error(
-            "Supabase Session Error:",
-            error
-          );
-
-          if (mounted) {
-            setAuthError(error.message);
-          }
-
-          return;
+          throw error;
         }
-
-        /*
-         * No session is completely normal.
-         *
-         * This happens when:
-         * - The user is visiting for the first time.
-         * - The user has logged out.
-         * - The session has expired.
-         */
 
         if (mounted) {
-          setAuthError(null);
+          await applySessionUser(session?.user ?? null);
         }
-        await applySessionUser(session?.user ?? null);
       } catch (err) {
-        console.error(
-          "Auth Initialization Error:",
-          err
-        );
+        console.error("Auth Initialization Error:", err);
 
         if (mounted) {
+          setUser(null);
+          setRole("customer");
+          setIsAuthenticated(false);
           setAuthError(
             err instanceof Error
               ? err.message
               : "Authentication failed"
           );
-        }
-      } finally {
-        if (mounted) {
           setIsLoadingAuth(false);
         }
       }
@@ -174,111 +167,65 @@ export const AuthProvider = ({ children }) => {
 
     initializeAuth();
 
-    /* ---------------- AUTH STATE LISTENER ---------------- */
-
+    /**
+     * Defer profile queries until after the Supabase auth callback returns.
+     */
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        console.log(
-          "Auth State Changed:",
-          event
-        );
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      console.log("Auth State Changed:", event);
 
-        if (!mounted) {
-          return;
-        }
+      if (!mounted) return;
 
-        if (event !== "INITIAL_SESSION") {
-          setIsLoadingAuth(true);
+      profileLoadVersion++;
+      setAuthError(null);
 
-          /*
-           * Defer the profile query until Supabase has finished its auth callback.
-           * This avoids awaiting another Supabase request inside the auth lock.
-           */
-          setTimeout(() => {
-            void applySessionUser(session?.user ?? null).finally(() => {
-              if (mounted) setIsLoadingAuth(false);
-            });
-          }, 0);
-        }
-
-        setAuthError(null);
+      if (!session?.user) {
+        void applySessionUser(null);
+        return;
       }
-    );
 
-    /* ---------------- CLEANUP ---------------- */
+      setIsLoadingAuth(true);
+
+      setTimeout(() => {
+        if (mounted) {
+          void applySessionUser(session.user);
+        }
+      }, 0);
+    });
 
     return () => {
       mounted = false;
-
+      profileLoadVersion++;
       subscription.unsubscribe();
     };
   }, []);
-
-  /* ---------------- LOGIN ---------------- */
 
   /**
    * Sign in an existing BlindPay user.
    *
    * @param {string} email
    * @param {string} password
-   * @returns {Promise<{
-   *   success: true,
-   *   user: SupabaseUser,
-   *   session: SupabaseSession | null
-   * }>}
    */
   const login = async (email, password) => {
     try {
       setIsLoadingAuth(true);
       setAuthError(null);
 
-      const cleanEmail = email
-        .trim()
-        .toLowerCase();
+      const cleanEmail = email.trim().toLowerCase();
 
-      const {
-        data,
-        error,
-      } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
 
       if (error) {
-        console.error(
-          "Login Error:",
-          error
-        );
-
-        setAuthError(error.message);
-
-        /*
-         * Throw the error so Login.jsx can catch it.
-         */
         throw new Error(error.message);
       }
 
       if (!data?.user) {
-        const message =
-          "Unable to sign in. Please try again.";
-
-        setAuthError(message);
-
-        throw new Error(message);
+        throw new Error("Unable to sign in. Please try again.");
       }
-
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", data.user.id)
-        .maybeSingle();
-
-      if (profileError) {
-        console.error("Profile role lookup failed:", profileError);
-      }
-      setRole(profile?.role === "admin" ? "admin" : "customer");
 
       return {
         success: true,
@@ -287,19 +234,12 @@ export const AuthProvider = ({ children }) => {
       };
     } catch (err) {
       const message =
-        err instanceof Error
-          ? err.message
-          : "Login failed";
+        err instanceof Error ? err.message : "Login failed";
 
       setAuthError(message);
-
       throw new Error(message);
-    } finally {
-      setIsLoadingAuth(false);
     }
   };
-
-  /* ---------------- SIGN UP ---------------- */
 
   /**
    * Create a new BlindPay account.
@@ -307,84 +247,35 @@ export const AuthProvider = ({ children }) => {
    * @param {string} fullName
    * @param {string} email
    * @param {string} password
-   * @returns {Promise<{
-   *   success: true,
-   *   user: SupabaseUser,
-   *   session: SupabaseSession | null,
-   *   needsEmailConfirmation: boolean
-   * }>}
    */
-  const signup = async (
-    fullName,
-    email,
-    password
-  ) => {
+  const signup = async (fullName, email, password) => {
     try {
       setIsLoadingAuth(true);
       setAuthError(null);
 
-      const cleanName = fullName.trim();
-
-      const cleanEmail = email
-        .trim()
-        .toLowerCase();
-
-      /*
-       * Create the Supabase authentication user.
-       *
-       * full_name is stored in Supabase Auth user_metadata.
-       */
-
-      const {
-        data,
-        error,
-      } = await supabase.auth.signUp({
-        email: cleanEmail,
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim().toLowerCase(),
         password,
         options: {
           data: {
-            full_name: cleanName,
+            full_name: fullName.trim(),
           },
         },
       });
 
       if (error) {
-        console.error(
-          "Signup Error:",
-          error
-        );
-
-        setAuthError(error.message);
-
         throw new Error(error.message);
       }
 
       if (!data?.user) {
-        const message =
-          "Unable to create your account. Please try again.";
-
-        setAuthError(message);
-
-        throw new Error(message);
+        throw new Error("Unable to create your account. Please try again.");
       }
-
-      /*
-       * If email confirmation is enabled in Supabase,
-       * the session will normally be null until the
-       * user confirms their email.
-       *
-       * If email confirmation is disabled,
-       * Supabase can return a session immediately.
-       */
-
-      const needsEmailConfirmation =
-        !data.session;
 
       return {
         success: true,
         user: data.user,
         session: data.session,
-        needsEmailConfirmation,
+        needsEmailConfirmation: !data.session,
       };
     } catch (err) {
       const message =
@@ -393,75 +284,41 @@ export const AuthProvider = ({ children }) => {
           : "Unable to create your account.";
 
       setAuthError(message);
-
       throw new Error(message);
     } finally {
       setIsLoadingAuth(false);
     }
   };
 
-  /* ---------------- LOGOUT ---------------- */
-
   /**
    * Sign out the current BlindPay user.
-   *
-   * @returns {Promise<void>}
    */
   const logout = async () => {
     try {
       setIsLoadingAuth(true);
       setAuthError(null);
 
-      const {
-        error,
-      } = await supabase.auth.signOut();
+      const { error } = await supabase.auth.signOut();
 
       if (error) {
-        console.error(
-          "Logout Error:",
-          error
-        );
-
-        setAuthError(error.message);
-
         throw new Error(error.message);
       }
-
-      /*
-       * Clear local authentication state.
-       */
 
       setUser(null);
       setRole("customer");
       setIsAuthenticated(false);
-
       setAuthError(null);
     } catch (err) {
-      console.error(
-        "Logout Exception:",
-        err
-      );
-
       const message =
-        err instanceof Error
-          ? err.message
-          : "Logout failed";
+        err instanceof Error ? err.message : "Logout failed";
 
       setAuthError(message);
-
       throw new Error(message);
     } finally {
       setIsLoadingAuth(false);
     }
   };
 
-  /* ---------------- CONTEXT ---------------- */
-
-  /**
-   * Explicitly type the context value.
-   *
-   * @type {AuthContextValue}
-   */
   const contextValue = {
     user,
     role,
@@ -480,22 +337,15 @@ export const AuthProvider = ({ children }) => {
   );
 };
 
-/* ---------------- HOOK ---------------- */
-
 /**
- * Access the BlindPay authentication context.
- *
  * @returns {AuthContextValue}
  */
 export const useAuth = () => {
   const context = useContext(AuthContext);
 
   if (!context) {
-    throw new Error(
-      "useAuth must be used inside an AuthProvider"
-    );
+    throw new Error("useAuth must be used inside an AuthProvider");
   }
 
   return context;
 };
-

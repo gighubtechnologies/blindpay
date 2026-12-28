@@ -175,7 +175,3 @@ USING (
 
 
 COMMIT;
-Exit
-
-X
-

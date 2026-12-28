@@ -4,7 +4,7 @@ import { ArrowLeft, CheckCircle, Lock, Unlock, Send } from "lucide-react";
 import RiskAssessment from "./RiskAssessment";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "../StatusBadge";
-import { formatCurrency, timeAgo, generateRef } from "../../lib/helpers";
+import { formatCurrency, generateRef } from "../../lib/helpers";
 import { calculateFees } from "../../lib/feeEngine";
 import { toast } from "sonner";
 import OrderTimeline from "./OrderTimeline";

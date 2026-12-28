@@ -39,6 +39,7 @@ const navGroups = [
     label: "Portals",
     items: [
       { path: "/customer", label: "Customer Portal", icon: UserCircle },
+      { path: "/my-wallet", label: "My Wallet", icon: Wallet },
       { path: "/provider", label: "Provider Portal", icon: Building2 },
       { path: "/my-wallet", label: "My Wallet", icon: Wallet },
     ]

@@ -32,6 +32,12 @@ function AdminRoute({ children }) {
   return children;
 }
 
+function ProviderRoute({ children }) {
+  const { user } = useAuth();
+  if (user?.role !== "provider") return <Navigate to="/" replace />;
+  return children;
+}
+
 function AuthenticatedApp() {
   const { isLoadingAuth } = useAuth();
   if (isLoadingAuth) {
@@ -51,7 +57,7 @@ function AuthenticatedApp() {
         <Route path="/audit-log" element={<AuditLog />} />
         <Route path="/analytics" element={<Analytics />} />
         <Route path="/customer" element={<CustomerPortal />} />
-        <Route path="/provider" element={<ProviderPortal />} />
+        <Route path="/provider" element={<ProviderRoute><ProviderPortal /></ProviderRoute>} />
         <Route path="/admin" element={<AdminRoute><AdminPanel /></AdminRoute>} />
         <Route path="/kyc" element={<KYC />} />
         <Route path="*" element={<PageNotFound />} />
