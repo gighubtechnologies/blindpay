@@ -354,3 +354,8 @@ $$;
 
 revoke all on function public.transfer_wallet(text,numeric,text,text,text) from public, anon;
 grant execute on function public.transfer_wallet(text,numeric,text,text,text) to authenticated;
+
+-- Enforce RLS on wallet and transaction tables.
+-- Their owner/admin read policies are defined above.
+alter table public.wallets enable row level security;
+alter table public.transactions enable row level security;

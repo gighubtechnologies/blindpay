@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import {
   AreaChart, Area, BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell
+  XAxis, YAxis, Tooltip, ResponsiveContainer, Cell
 } from "recharts";
 import { TrendingUp, Activity, Globe, Zap } from "lucide-react";
 import { formatCurrency } from "../lib/helpers";

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import { ChevronLeft, Bell, Lock, Plus, Eye, CheckCircle, XCircle, Shield } from "lucide-react";
+import { Bell, Lock, Plus, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "../lib/helpers";
 import { toast } from "sonner";
@@ -95,64 +95,25 @@ export default function CustomerPortal() {
 
 function ApprovalScreen({ order, onBack, onRefresh }) {
   const [transactions, setTransactions] = useState([]);
-  const [approving, setApproving] = useState(false);
 
   useEffect(() => {
     async function loadTx() {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("transactions")
         .select("*")
         .eq("order_id", order.id)
         .order("created_date", { ascending: false });
 
+      if (error) {
+        toast.error("Unable to load order transactions.");
+        return;
+      }
+
       setTransactions(data || []);
     }
+
     loadTx();
   }, [order.id]);
-
-  async function approve() {
-    setApproving(true);
-
-    await supabase.from("orders")
-      .update({ status: "completed" })
-      .eq("id", order.id);
-
-    await supabase.from("audit_logs").insert([{
-      action: "transfer_approved",
-      entity_type: "order",
-      entity_id: order.id,
-      actor_email: "customer",
-      actor_role: "customer",
-      previous_state: order.status,
-      new_state: "completed",
-      details: { approved_by: "customer" }
-    }]);
-
-    toast.success("Order approved!");
-    setApproving(false);
-    onRefresh();
-    onBack();
-  }
-
-  async function reject() {
-    await supabase.from("orders")
-      .update({ status: "disputed" })
-      .eq("id", order.id);
-
-    await supabase.from("audit_logs").insert([{
-      action: "dispute_opened",
-      entity_type: "order",
-      entity_id: order.id,
-      actor_email: "customer",
-      actor_role: "customer",
-      previous_state: order.status,
-      new_state: "disputed"
-    }]);
-
-    toast.success("Order disputed.");
-    onRefresh();
-    onBack();
-  }
 
   return (
     <div className="max-w-md mx-auto space-y-4">
@@ -168,9 +129,12 @@ function ApprovalScreen({ order, onBack, onRefresh }) {
       ))}
 
       {order.status === "pending_final_approval" && (
-        <div className="grid grid-cols-2 gap-2">
-          <Button onClick={approve} disabled={approving}>Approve</Button>
-          <Button onClick={reject} variant="destructive">Reject</Button>
+        <div className="rounded-lg border border-amber-500/30 p-4 space-y-2">
+          <p className="font-medium">Final approval temporarily unavailable</p>
+          <p className="text-sm text-muted-foreground">
+            Order completion and dispute actions will be available after
+            secure escrow verification and server-side workflows are deployed.
+          </p>
         </div>
       )}
     </div>

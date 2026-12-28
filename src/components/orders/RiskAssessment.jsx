@@ -72,13 +72,12 @@ export default function RiskAssessment({ order, transactions, auditLogs, allOrde
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
 
-  // Auto-run assessment when data loads
+  // Auto-run assessment when transaction and audit data loads
   useEffect(() => {
     if (transactions.length > 0 || auditLogs.length > 0) {
       handleRun();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [transactions, auditLogs]);
 
   const score = result?.score ?? order.risk_score ?? 0;
   const flags = result?.flags ?? order.risk_flags ?? [];

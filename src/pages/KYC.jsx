@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAuth } from "@/lib/AuthContext";
 import {
-  Shield, Upload, CheckCircle, XCircle, Eye,
+  Shield, CheckCircle, XCircle, Eye,
   ChevronDown, ChevronUp
 } from "lucide-react";
 import { Button } from "@/components/ui/button";

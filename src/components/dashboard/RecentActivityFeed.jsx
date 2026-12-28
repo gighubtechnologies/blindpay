@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, CheckCircle, XCircle } from "lucide-react";
+import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, XCircle } from "lucide-react";
 import { timeAgo, formatCurrency } from "../../lib/helpers";
 
 const typeIcon = {
