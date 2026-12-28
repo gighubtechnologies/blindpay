@@ -25,6 +25,13 @@ export default function CustomerWallet() {
   const [recipientEmail, setRecipientEmail] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
+  const [fundingRequests, setFundingRequests] = useState([]);
+  const [requestType, setRequestType] = useState("top_up");
+  const [requestRail, setRequestRail] = useState("mtn_momo");
+  const [requestAmount, setRequestAmount] = useState("");
+  const [destinationDetails, setDestinationDetails] = useState("");
+  const [requesting, setRequesting] = useState(false);
+  const pendingFundingRequest = useRef(null);
   const pendingTransfer = useRef(null);
 
   const loadWallet = useCallback(async (quiet = false) => {
@@ -45,10 +52,11 @@ export default function CustomerWallet() {
       if (!walletData) {
         setTransfers([]);
         setLedger([]);
+        setFundingRequests([]);
         return;
       }
 
-      const [transferResult, ledgerResult] = await Promise.all([
+      const [transferResult, ledgerResult, requestResult] = await Promise.all([
         supabase.from("wallet_transfers")
           .select("id,sender_user_id,recipient_user_id,amount,currency,status,description,created_at")
           .or(`sender_user_id.eq.${user.id},recipient_user_id.eq.${user.id}`)
@@ -58,13 +66,20 @@ export default function CustomerWallet() {
           .select("id,wallet_id,user_id,direction,amount,currency,transfer_id,description,created_at")
           .eq("wallet_id", walletData.id)
           .order("created_at", { ascending: false })
-          .limit(30)
+          .limit(30),
+        supabase.from("wallet_funding_requests")
+          .select("id,request_type,rail,amount,currency,status,review_note,created_at")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(20)
       ]);
 
       if (transferResult.error) throw transferResult.error;
       if (ledgerResult.error) throw ledgerResult.error;
+      if (requestResult.error) throw requestResult.error;
       setTransfers(transferResult.data || []);
       setLedger(ledgerResult.data || []);
+      setFundingRequests(requestResult.data || []);
     } catch (error) {
       console.error("Customer wallet load failed:", error);
       toast.error(error.message || "Unable to load your wallet.");
@@ -133,6 +148,57 @@ export default function CustomerWallet() {
     }
   }
 
+  async function submitFundingRequest(event) {
+    event.preventDefault();
+    const numericAmount = Number(requestAmount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || !destinationDetails.trim()) {
+      toast.error("Enter a valid amount and payment details.");
+      return;
+    }
+    if (!wallet || wallet.status !== "active") {
+      toast.error("Your wallet is not active. Contact support.");
+      return;
+    }
+    if (requestType === "withdrawal" && numericAmount > Number(wallet.balance)) {
+      toast.error("The withdrawal amount exceeds your available balance.");
+      return;
+    }
+
+    const fingerprint = JSON.stringify([
+      requestType, requestRail, numericAmount, destinationDetails.trim(), wallet.currency
+    ]);
+    if (pendingFundingRequest.current?.fingerprint !== fingerprint) {
+      pendingFundingRequest.current = {
+        fingerprint,
+        idempotencyKey: crypto.randomUUID()
+      };
+    }
+
+    setRequesting(true);
+    try {
+      const { data, error } = await supabase.rpc("create_wallet_funding_request", {
+        p_request_type: requestType,
+        p_rail: requestRail,
+        p_amount: numericAmount,
+        p_destination_details: destinationDetails.trim(),
+        p_idempotency_key: pendingFundingRequest.current.idempotencyKey
+      });
+      if (error) throw error;
+
+      toast.success("Your request has been recorded for review. No money has moved.");
+      setRequestAmount("");
+      setDestinationDetails("");
+      pendingFundingRequest.current = null;
+      await loadWallet(true);
+      return data;
+    } catch (error) {
+      console.error("Wallet funding request failed:", error);
+      toast.error(error.message || "Your request could not be recorded.");
+    } finally {
+      setRequesting(false);
+    }
+  }
+
   if (loading) {
     return <div className="grid min-h-64 place-items-center"><div className="h-7 w-7 animate-spin rounded-full border-2 border-primary/30 border-t-primary" /></div>;
   }
@@ -180,6 +246,70 @@ export default function CustomerWallet() {
               Transfers are unavailable because this wallet is {wallet.status}. {wallet.frozen_reason || "Please contact support."}
             </div>
           )}
+
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <form onSubmit={submitFundingRequest} className="space-y-4 rounded-xl border border-border bg-card p-5">
+              <div className="flex items-center gap-2">
+                <ArrowDownLeft className="h-5 w-5 text-primary" />
+                <h2 className="font-semibold">Top up or withdraw</h2>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Submit a request using mobile money or bank. Requests are recorded for review only; this does not initiate a payment or move funds.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="wallet-request-type">Request type</Label>
+                  <select id="wallet-request-type" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={requestType} onChange={e => setRequestType(e.target.value)}>
+                    <option value="top_up">Top up wallet</option>
+                    <option value="withdrawal">Withdraw funds</option>
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="wallet-request-rail">Payment method</Label>
+                  <select id="wallet-request-rail" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={requestRail} onChange={e => setRequestRail(e.target.value)}>
+                    <option value="mtn_momo">MTN Mobile Money</option>
+                    <option value="airtel_money">Airtel Money</option>
+                    <option value="bank">Bank</option>
+                  </select>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="wallet-request-amount">Amount ({wallet.currency})</Label>
+                <Input id="wallet-request-amount" type="number" min="0.01" step="0.01" required value={requestAmount} onChange={e => setRequestAmount(e.target.value)} placeholder="0.00" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="wallet-request-destination">{requestType === "top_up" ? "Your payer phone number or bank reference" : "Your receiving phone number or bank account details"}</Label>
+                <Input id="wallet-request-destination" required maxLength={200} value={destinationDetails} onChange={e => setDestinationDetails(e.target.value)} placeholder={requestRail === "bank" ? "Bank and account details" : "+256…"} />
+              </div>
+              <Button type="submit" className="w-full" disabled={requesting || wallet.status !== "active"}>
+                {requesting ? "Submitting…" : requestType === "top_up" ? "Request wallet top-up" : "Request withdrawal"}
+              </Button>
+              <p className="text-xs text-muted-foreground">Provider processing remains disabled until BlindPay completes provider verification and reconciliation setup.</p>
+            </form>
+
+            <section className="space-y-3 rounded-xl border border-border bg-card p-5">
+              <h2 className="font-semibold">Top-up and withdrawal requests</h2>
+              {fundingRequests.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">No wallet funding requests yet.</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {fundingRequests.map(item => (
+                    <div key={item.id} className="flex items-start gap-3 py-3">
+                      <div className="rounded-full bg-secondary p-2">
+                        {item.request_type === "top_up" ? <ArrowDownLeft className="h-4 w-4" /> : <ArrowUpRight className="h-4 w-4" />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium">{item.request_type === "top_up" ? "Wallet top-up" : "Withdrawal"} · {item.status.replace(/_/g, " ")}</p>
+                        <p className="text-xs text-muted-foreground">{item.rail.replace(/_/g, " ")} · {dateLabel(item.created_at)}</p>
+                        {item.review_note && <p className="mt-1 text-xs text-muted-foreground">{item.review_note}</p>}
+                      </div>
+                      <p className="whitespace-nowrap text-sm font-semibold">{money(item.amount, item.currency)}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
 
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
             <form onSubmit={sendMoney} className="space-y-4 rounded-xl border border-border bg-card p-5">
