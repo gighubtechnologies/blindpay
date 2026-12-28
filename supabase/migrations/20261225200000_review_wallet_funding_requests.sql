@@ -53,10 +53,15 @@ begin
       updated_at = now()
   where id = p_request_id;
 
-  insert into public.audit_logs (action, user_id, details, created_date)
+  insert into public.audit_logs (
+    action, entity_type, entity_id, actor_email, actor_role, details, created_date
+  )
   values (
     'wallet_funding_request_' || p_next_status,
-    v_actor,
+    'wallet_funding_request',
+    v_request.id,
+    coalesce(auth.jwt() ->> 'email', ''),
+    'admin',
     jsonb_build_object(
       'request_id', v_request.id,
       'request_type', v_request.request_type,

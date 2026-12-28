@@ -1,36 +1,75 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import { ChevronLeft, Bell, Lock, Shield, ArrowDownLeft, ArrowUpRight, Send } from "lucide-react";
+import { useAuth } from "@/lib/AuthContext";
+import { Bell, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { formatCurrency, generateRef } from "../lib/helpers";
+import { formatCurrency } from "../lib/helpers";
 import { toast } from "sonner";
 
 const VIEWS = { HOME: "home", SPEND: "spend", WITHDRAW: "withdraw" };
 
 export default function ProviderPortal() {
+  const { user } = useAuth();
   const [wallets, setWallets] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState(VIEWS.HOME);
   const [selectedWallet, setSelectedWallet] = useState(null);
 
-  async function load() {
-    const [{ data: w }, { data: t }] = await Promise.all([
-      supabase.from("wallets").select("*").eq("provider_type", "provider"),
-      supabase.from("transactions").select("*").order("created_date", { ascending: false }).limit(20),
-    ]);
+  async function load(providerUserId = user?.id) {
+    if (!providerUserId) {
+      setWallets([]);
+      setTransactions([]);
+      setSelectedWallet(null);
+      setLoading(false);
+      return;
+    }
 
-    setWallets(w || []);
-    setTransactions(t || []);
+    setLoading(true);
 
-    if (w?.length > 0 && !selectedWallet) setSelectedWallet(w[0]);
+    try {
+      const [walletResult, transactionResult] = await Promise.all([
+        supabase
+          .from("wallets")
+          .select("*")
+          .eq("user_id", providerUserId)
+          .eq("provider_type", "provider")
+          .order("created_date", { ascending: false }),
+        supabase
+          .from("transactions")
+          .select("*")
+          .eq("user_id", providerUserId)
+          .order("created_date", { ascending: false })
+          .limit(20),
+      ]);
 
-    setLoading(false);
+      if (walletResult.error) throw walletResult.error;
+      if (transactionResult.error) throw transactionResult.error;
+
+      const ownWallets = walletResult.data || [];
+      setWallets(ownWallets);
+      setTransactions(transactionResult.data || []);
+
+      setSelectedWallet((current) =>
+        ownWallets.find((wallet) => wallet.id === current?.id) ||
+        ownWallets[0] ||
+        null
+      );
+    } catch (error) {
+      console.error("Provider portal load failed:", error);
+      toast.error("Failed to load your wallet information.");
+      setWallets([]);
+      setTransactions([]);
+      setSelectedWallet(null);
+    } finally {
+      setLoading(false);
+    }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load(user?.id);
+  }, [user?.id]);
 
   if (loading) {
     return (
@@ -61,10 +100,8 @@ export default function ProviderPortal() {
     );
   }
 
-  const myTxs = transactions.filter(t =>
-    t.from_provider === selectedWallet?.provider_name ||
-    t.to_provider === selectedWallet?.provider_name
-  );
+  // The query is already scoped to the authenticated user's transaction rows.
+  const myTxs = transactions;
 
   return (
     <div className="max-w-md mx-auto space-y-4">
@@ -95,15 +132,20 @@ export default function ProviderPortal() {
 
       <div className="bg-card border border-border rounded-2xl p-5">
         <p className="text-sm font-semibold mb-4">Recent Activity</p>
-        {myTxs.slice(0, 6).map(tx => {
-          const isReceived = tx.to_provider === selectedWallet?.provider_name;
-          return (
-            <div key={tx.id} className="flex justify-between text-sm">
-              <span>{isReceived ? "Received" : "Sent"}</span>
-              <span>{formatCurrency(tx.amount)}</span>
-            </div>
-          );
-        })}
+        {myTxs.slice(0, 6).map(tx => (
+          <div key={tx.id} className="flex justify-between text-sm gap-3">
+            <span className="capitalize">
+              {String(tx.type || "Transaction").replaceAll("_", " ")}
+              <span className="text-xs text-muted-foreground ml-2">
+                {tx.status || ""}
+              </span>
+            </span>
+            <span>{formatCurrency(tx.amount, selectedWallet?.currency)}</span>
+          </div>
+        ))}
+        {myTxs.length === 0 && (
+          <p className="text-sm text-muted-foreground">No recent activity.</p>
+        )}
       </div>
     </div>
   );
@@ -113,84 +155,125 @@ export default function ProviderPortal() {
 /* SPEND CREDIT */
 /* ========================= */
 
-function SpendCreditScreen({ wallet, providers, onBack, onDone }) {
-  const [amount, setAmount] = useState("");
-  const [toProvider, setToProvider] = useState(providers[0] || null);
 
-  async function send() {
-    const amt = parseFloat(amount);
-
-    await supabase.from("transactions").insert([{
-      tx_ref: generateRef("TRF"),
-      type: "internal_transfer",
-      from_wallet_id: wallet.id,
-      to_wallet_id: toProvider.id,
-      from_provider: wallet.provider_name,
-      to_provider: toProvider.provider_name,
-      amount: amt,
-      currency: wallet.currency,
-      status: "pending_approval",
-    }]);
-
-    await supabase.from("wallets").update({
-      balance: wallet.balance - amt,
-      locked_balance: (wallet.locked_balance || 0) + amt
-    }).eq("id", wallet.id);
-
-    toast.success("Transfer initiated");
-    onDone();
-  }
-
+function SpendCreditScreen({ onBack }) {
   return (
-    <div>
+    <div className="space-y-4">
       <button onClick={onBack}>Back</button>
-
-      <Input value={amount} onChange={e => setAmount(e.target.value)} />
-
-      {providers.map(p => (
-        <button key={p.id} onClick={() => setToProvider(p)}>
-          {p.provider_name}
-        </button>
-      ))}
-
-      <Button onClick={send}>Send</Button>
+      <div className="rounded-xl border border-border p-4 space-y-2">
+        <h2 className="font-semibold">Provider-to-provider transfers</h2>
+        <p className="text-sm text-muted-foreground">
+          Transfers are temporarily unavailable while the secure server-side workflow is being completed.
+          No wallet balance has been changed.
+        </p>
+      </div>
+      <Button variant="outline" onClick={onBack}>Return to wallet</Button>
     </div>
   );
 }
 
-/* ========================= */
-/* WITHDRAW */
-/* ========================= */
-
 function WithdrawScreen({ wallet, onBack, onDone }) {
   const [method, setMethod] = useState("mtn_momo");
+  const [amount, setAmount] = useState("");
+  const [destination, setDestination] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   async function withdraw() {
-    await supabase.from("transactions").insert([{
-      tx_ref: generateRef("PAY"),
-      type: "payout",
-      from_wallet_id: wallet.id,
-      amount: wallet.balance,
-      currency: wallet.currency,
-      status: "pending_approval",
-      notes: method,
-    }]);
+    const requestedAmount = Number(amount);
 
-    await supabase.from("audit_logs").insert([{
-      action: "payout_initiated",
-      entity_type: "wallet",
-      entity_id: wallet.id,
-      details: JSON.stringify({ method })
-    }]);
+    if (!wallet?.id) {
+      toast.error("Wallet not found. Please reload and try again.");
+      return;
+    }
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 ||
+        !/^\d+(\.\d{1,2})?$/.test(amount.trim())) {
+      toast.error("Enter a valid amount with no more than two decimal places.");
+      return;
+    }
+    if (!destination.trim() || destination.trim().length < 3) {
+      toast.error("Enter your mobile money number or bank account details.");
+      return;
+    }
 
-    toast.success("Withdrawal requested");
-    onDone();
+    setSubmitting(true);
+    try {
+      const { data: userResult, error: userError } = await supabase.auth.getUser();
+      if (userError || !userResult?.user) {
+        throw new Error("Your session has expired. Please sign in again.");
+      }
+
+      const { error } = await supabase.rpc("create_wallet_funding_request", {
+        p_request_type: "withdrawal",
+        p_rail: method,
+        p_amount: requestedAmount,
+        p_destination_details: destination.trim(),
+        p_idempotency_key: crypto.randomUUID(),
+      });
+
+      if (error) throw error;
+
+      toast.success("Withdrawal request submitted for review. This is not yet a completed payout.");
+      onDone();
+    } catch (error) {
+      toast.error(error.message || "Unable to submit withdrawal request.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
-    <div>
+    <div className="space-y-4">
       <button onClick={onBack}>Back</button>
-      <Button onClick={withdraw}>Withdraw</Button>
+      <h2 className="text-lg font-bold">Withdraw funds</h2>
+      <p className="text-sm text-muted-foreground">
+        Available balance: {formatCurrency(wallet?.balance || 0, wallet?.currency)}
+      </p>
+
+      <div className="space-y-2">
+        <label htmlFor="withdraw-amount" className="text-sm font-medium">
+          Amount ({wallet?.currency || "UGX"})
+        </label>
+        <Input
+          id="withdraw-amount"
+          type="number"
+          min="0.01"
+          step="0.01"
+          max={wallet?.balance || undefined}
+          value={amount}
+          onChange={e => setAmount(e.target.value)}
+          placeholder="Enter amount"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <label htmlFor="withdraw-method" className="text-sm font-medium">Payout method</label>
+        <select
+          id="withdraw-method"
+          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+          value={method}
+          onChange={e => setMethod(e.target.value)}
+        >
+          <option value="mtn_momo">MTN Mobile Money</option>
+          <option value="airtel_money">Airtel Money</option>
+          <option value="bank">Bank transfer</option>
+        </select>
+      </div>
+
+      <div className="space-y-2">
+        <label htmlFor="withdraw-destination" className="text-sm font-medium">
+          Destination details
+        </label>
+        <Input
+          id="withdraw-destination"
+          value={destination}
+          onChange={e => setDestination(e.target.value)}
+          placeholder={method === "bank" ? "Account name, bank and account number" : "Mobile money number"}
+        />
+      </div>
+
+      <Button className="w-full" onClick={withdraw} disabled={submitting}>
+        {submitting ? "Submitting…" : "Submit withdrawal request"}
+      </Button>
     </div>
   );
 }
