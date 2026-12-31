@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import { useAuth } from "@/lib/AuthContext";
 import { Plus, Upload, Eye
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -63,6 +64,7 @@ function EvidenceUploader({ urls, onAdd }) {
 }
 
 export default function Disputes() {
+  const { user, role } = useAuth();
   const [disputes, setDisputes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -107,7 +109,8 @@ export default function Disputes() {
       .from("disputes")
       .insert([{
         ...form,
-        raised_by_role: "admin",
+        raised_by: user?.email,
+        raised_by_role: role,
         status: "open",
       }])
       .select()
@@ -115,12 +118,12 @@ export default function Disputes() {
 
     if (error) return toast.error("Failed to create dispute");
 
-    await supabase.from("audit_logs").insert([{
+    if (role === "admin") await supabase.from("audit_logs").insert([{
       action: "dispute_opened",
       entity_type: "dispute",
       entity_id: data.id,
-      actor_email: "admin",
-      actor_role: "admin",
+      actor_email: user.email,
+      actor_role: role,
       details: JSON.stringify({
         reason: form.reason,
         category: form.category,
@@ -133,41 +136,67 @@ export default function Disputes() {
   }
 
   async function resolveDispute() {
+    if (role !== "admin") {
+      return toast.error("Only administrators can resolve disputes");
+    }
+
     const d = showResolve;
+    if (!d) return;
+
     const allEvidence = [...(d.evidence_urls || []), ...adminEvidence];
 
-    await supabase
+    const { error } = await supabase
       .from("disputes")
       .update({
         status: resolveStatus,
         resolution_notes: resolveNotes,
-        resolved_by: "admin",
+        resolved_by: user?.email,
         resolved_at: new Date().toISOString(),
         evidence_urls: allEvidence,
       })
       .eq("id", d.id);
 
-    await supabase.from("audit_logs").insert([{
+    if (error) {
+      console.error("Dispute resolution failed:", error);
+      return toast.error("Failed to resolve dispute");
+    }
+
+    const { error: auditError } = await supabase.from("audit_logs").insert([{
       action: "dispute_resolved",
       entity_type: "dispute",
       entity_id: d.id,
-      actor_email: "admin",
-      actor_role: "admin",
+      actor_email: user?.email,
+      actor_role: role,
       previous_state: d.status,
       new_state: resolveStatus,
       details: JSON.stringify({ notes: resolveNotes }),
     }]);
 
-    toast.success("Dispute resolved");
+    if (auditError) {
+      console.error("Dispute audit logging failed:", auditError);
+      toast.error("Dispute resolved, but audit logging failed");
+    } else {
+      toast.success("Dispute resolved");
+    }
+
     setShowResolve(null);
     load();
   }
 
   async function setUnderReview(d) {
-    await supabase
+    if (role !== "admin") {
+      return toast.error("Only administrators can review disputes");
+    }
+
+    const { error } = await supabase
       .from("disputes")
       .update({ status: "under_review" })
       .eq("id", d.id);
+
+    if (error) {
+      console.error("Dispute review update failed:", error);
+      return toast.error("Failed to update dispute");
+    }
 
     toast.success("Marked as under review");
     load();
@@ -195,8 +224,8 @@ export default function Disputes() {
               d={d}
               expanded={expanded}
               setExpanded={setExpanded}
-              onReview={setUnderReview}
-              onResolve={setShowResolve}
+              onReview={role === "admin" ? setUnderReview : null}
+              onResolve={role === "admin" ? setShowResolve : null}
             />
           ))}
         </div>

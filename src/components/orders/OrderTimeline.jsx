@@ -1,26 +1,8 @@
-import { useState } from "react";
 import { CheckCircle, XCircle, Clock, ArrowRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import StatusBadge from "../StatusBadge";
 import { formatCurrency, timeAgo } from "../../lib/helpers";
-import { toast } from "sonner";
 
 export default function OrderTimeline({ transactions, walletMap, orderId, onRefresh }) {
-  const [rejectionReason, setRejectionReason] = useState("");
-
-  // Financial state transitions must run through an authenticated,
-  // server-authorised BlindPay operation with row locks and an audit record.
-  // The live database schema has not yet been migrated to that contract, so
-  // approvals remain disabled rather than performing partial browser writes.
-  async function approveTx() {
-    toast.error("Approvals are temporarily disabled until the secure server-side escrow workflow is deployed.");
-  }
-
-  async function rejectTx() {
-    toast.error("Rejections are temporarily disabled until the secure server-side escrow workflow is deployed.");
-  }
-
   return (
     <div className="bg-card border border-border rounded-xl p-5">
       <h3 className="text-sm font-semibold mb-4">Transaction Timeline</h3>
@@ -83,33 +65,7 @@ export default function OrderTimeline({ transactions, walletMap, orderId, onRefr
                   {timeAgo(tx.created_date)}
                 </p>
 
-                {tx.status === "pending_approval" && (
-                  <div className="mt-3 flex items-center gap-2 flex-wrap">
-                    <Button
-                      size="sm"
-                      className="h-7 gap-1.5"
-                      onClick={() => approveTx(tx)}
-                    >
-                      <CheckCircle className="w-3 h-3" /> Approve
-                    </Button>
 
-                    <Input
-                      placeholder="Rejection reason..."
-                      value={rejectionReason}
-                      onChange={(e) => setRejectionReason(e.target.value)}
-                      className="h-7 w-48 text-xs bg-secondary"
-                    />
-
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      className="h-7 gap-1.5"
-                      onClick={() => rejectTx(tx)}
-                    >
-                      <XCircle className="w-3 h-3" /> Reject
-                    </Button>
-                  </div>
-                )}
               </div>
             </div>
           ))}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ShieldAlert, ShieldCheck, RefreshCw, AlertTriangle, TrendingUp, CheckCircle, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { runRiskAssessment } from "../../lib/riskEngine";
+import { calculateRiskScore } from "../../lib/riskEngine";
 import { toast } from "sonner";
 
 const FLAG_LABELS = {
@@ -66,18 +66,28 @@ function BreakdownBar({ label, value, max, icon: Icon }) {
   );
 }
 
-import { useEffect } from "react";
 
 export default function RiskAssessment({ order, transactions, auditLogs, allOrders, onRefresh }) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
 
-  // Auto-run assessment when transaction and audit data loads
-  useEffect(() => {
-    if (transactions.length > 0 || auditLogs.length > 0) {
-      handleRun();
+  function handleRun() {
+    setRunning(true);
+    try {
+      const res = calculateRiskScore(order, transactions, auditLogs, allOrders);
+      setResult(res);
+      if (res.score > 70) {
+        toast.error(`⚠️ High risk detected (${res.score}/100) — flagged for admin review`, { duration: 5000 });
+      } else {
+        toast.success(`Risk assessment complete: ${res.score}/100`);
+      }
+    } catch (error) {
+      console.error("Risk assessment failed:", error);
+      toast.error("Risk assessment failed.");
+    } finally {
+      setRunning(false);
     }
-  }, [transactions, auditLogs]);
+  }
 
   const score = result?.score ?? order.risk_score ?? 0;
   const flags = result?.flags ?? order.risk_flags ?? [];
@@ -85,18 +95,6 @@ export default function RiskAssessment({ order, transactions, auditLogs, allOrde
   const isHighRisk = score > 70;
   const isMediumRisk = score > 40 && score <= 70;
 
-  async function handleRun() {
-    setRunning(true);
-    const res = await runRiskAssessment(order, transactions, auditLogs, allOrders);
-    setResult(res);
-    if (res.score > 70) {
-      toast.error(`⚠️ High risk detected (${res.score}/100) — flagged for admin review`, { duration: 5000 });
-    } else {
-      toast.success(`Risk assessment complete: ${res.score}/100`);
-    }
-    onRefresh();
-    setRunning(false);
-  }
 
   return (
     <div className={cn(
