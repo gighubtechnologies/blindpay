@@ -350,13 +350,13 @@ begin
   update public.wallets
   set balance = coalesce(balance, 0) - p_amount,
       total_sent = total_sent + p_amount,
-      updated_at = now()
+      updated_date = now()
   where id = v_sender_wallet.id;
 
   update public.wallets
   set balance = coalesce(balance, 0) + p_amount,
       total_received = total_received + p_amount,
-      updated_at = now()
+      updated_date = now()
   where id = v_recipient_wallet.id;
 
   insert into public.wallet_transfers (
