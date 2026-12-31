@@ -2,7 +2,6 @@
  * BlindPay Risk Assessment Engine (Supabase version)
  */
 
-import { supabase } from "@/lib/supabaseClient";
 
 const HIGH_VALUE_THRESHOLD = 5_000_000;
 const MEDIUM_VALUE_THRESHOLD = 1_000_000;
@@ -127,70 +126,4 @@ export function calculateRiskScore(order, transactions, auditLogs, allOrders = [
   );
 
   return { score: totalScore, flags, breakdown };
-}
-
-/**
- * Runs the risk engine + persists via Supabase
- */
-export async function runRiskAssessment(
-  order,
-  transactions,
-  auditLogs,
-  allOrders
-) {
-  const { score, flags, breakdown } = calculateRiskScore(
-    order,
-    transactions,
-    auditLogs,
-    allOrders
-  );
-
-  // ✅ Update order in Supabase
-  const { error: updateError } = await supabase
-    .from("orders")
-    .update({
-      risk_score: score,
-      risk_flags: flags,
-    })
-    .eq("id", order.id);
-
-  if (updateError) {
-    console.error("Error updating order:", updateError);
-  }
-
-  // ✅ Auto-flag if high risk
-  if (score > 70) {
-    const existingFlags = (auditLogs || []).filter(
-      (l) =>
-        l.action === "risk_flag_raised" &&
-        l.entity_id === order.id
-    );
-
-    const shouldCreate =
-      existingFlags.length === 0 ||
-      Math.abs((order.risk_score || 0) - score) >= 10;
-
-    if (shouldCreate) {
-      const { error: insertError } = await supabase
-        .from("audit_logs")
-        .insert([
-          {
-            action: "risk_flag_raised",
-            entity_type: "order",
-            entity_id: order.id,
-            actor_email: "system",
-            actor_role: "system",
-            details: { score, flags, breakdown }, // JSON column
-            previous_state: String(order.risk_score || 0),
-            new_state: String(score),
-          },
-        ]);
-
-      if (insertError) {
-        console.error("Error inserting audit log:", insertError);
-      }
-    }
-  }
-
-  return { score, flags, breakdown };
 }

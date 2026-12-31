@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabaseClient";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
@@ -11,6 +12,8 @@ import { generateRef } from "../../lib/helpers";
 import { toast } from "sonner";
 
 export default function CreateOrderDialog({ open, onClose, onCreated }) {
+  const { user, role } = useAuth();
+  const isAdmin = role === "admin";
   const [wallets, setWallets] = useState([]);
   const [form, setForm] = useState({
     customer_name: "",
@@ -28,23 +31,23 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
     if (open) {
       loadWallets();
     }
-  }, [open]);
+  }, [open, form.currency]);
 
   async function loadWallets() {
-    const { data, error } = await supabase
-      .from("wallets")
-      .select("*");
+    const { data, error } = await supabase.rpc("list_active_providers", {
+      p_currency: form.currency
+    });
 
     if (error) {
       console.error(error);
-      toast.error("Failed to load wallets");
+      toast.error("Failed to load active providers");
       return;
     }
 
     setWallets(data || []);
   }
 
-  const providers = wallets.filter(w => w.provider_type === "provider");
+  const providers = wallets;
 
   function toggleProvider(id) {
     setForm(prev => {
@@ -58,16 +61,38 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
 
   // ✅ CREATE ORDER (SUPABASE)
   async function handleCreate() {
-    if (!form.customer_name || !form.total_amount) {
+    const customerEmail = isAdmin
+      ? form.customer_email.trim().toLowerCase()
+      : (user?.email || "").trim().toLowerCase();
+    const customerName = isAdmin
+      ? form.customer_name.trim()
+      : (user?.full_name || user?.user_metadata?.full_name || form.customer_name).trim();
+
+    if (!customerName || !form.total_amount || !customerEmail) {
       toast.error("Customer name and amount are required");
+      return;
+    }
+
+    if (!form.provider_chain.length) {
+      toast.error("Select at least one provider");
       return;
     }
 
     setSaving(true);
 
+    const amount = Number(form.total_amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error("Enter a valid amount greater than zero");
+      setSaving(false);
+      return;
+    }
+
     const orderPayload = {
       ...form,
-      total_amount: parseFloat(form.total_amount),
+      customer_name: customerName,
+      customer_email: customerEmail,
+      ...(isAdmin ? {} : { customer_user_id: user.id }),
+      total_amount: amount,
       order_ref: generateRef("ORD"),
       status: "pending_deposit",
       current_stage: 0,
@@ -90,19 +115,27 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
       return;
     }
 
-    // ✅ AUDIT LOG
-    await supabase.from("audit_logs").insert({
-      action: "order_created",
-      entity_type: "order",
-      entity_id: order.id,
-      actor_email: "admin",
-      actor_role: "admin",
-      details: {
-        amount: form.total_amount,
-        currency: form.currency
-      },
-      new_state: "pending_deposit"
-    });
+    // Audit logging is admin-only under the current database policy.
+    // Customer-created orders must not claim a fabricated admin actor.
+    if (isAdmin && user?.email) {
+      const { error: auditError } = await supabase.from("audit_logs").insert({
+        action: "order_created",
+        entity_type: "order",
+        entity_id: order.id,
+        actor_email: user.email,
+        actor_role: role,
+        details: {
+          amount,
+          currency: form.currency
+        },
+        new_state: "pending_deposit"
+      });
+
+      if (auditError) {
+        console.error("Order created, but audit logging failed:", auditError);
+        toast.warning("Order created, but its audit entry could not be saved.");
+      }
+    }
 
     toast.success("Order created successfully");
 
@@ -134,8 +167,9 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
             <div className="col-span-2">
               <Label>Customer Name *</Label>
               <Input
-                value={form.customer_name}
+                value={isAdmin ? form.customer_name : (user?.full_name || user?.user_metadata?.full_name || form.customer_name)}
                 onChange={e => setForm(p => ({ ...p, customer_name: e.target.value }))}
+                disabled={!isAdmin}
                 className="bg-secondary"
               />
             </div>
@@ -143,8 +177,9 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
             <div>
               <Label>Email</Label>
               <Input
-                value={form.customer_email}
+                value={isAdmin ? form.customer_email : (user?.email || "")}
                 onChange={e => setForm(p => ({ ...p, customer_email: e.target.value }))}
+                disabled={!isAdmin}
                 className="bg-secondary"
               />
             </div>
@@ -172,7 +207,11 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
               <Label>Currency</Label>
               <Select
                 value={form.currency}
-                onValueChange={v => setForm(p => ({ ...p, currency: v }))}
+                onValueChange={v => setForm(p => ({
+                  ...p,
+                  currency: v,
+                  provider_chain: []
+                }))}
               >
                 <SelectTrigger className="bg-secondary">
                   <SelectValue />
@@ -244,7 +283,7 @@ export default function CreateOrderDialog({ open, onClose, onCreated }) {
             Cancel
           </Button>
 
-          <Button onClick={handleCreate} disabled={saving}>
+          <Button onClick={handleCreate} disabled={saving || form.provider_chain.length === 0}>
             {saving ? "Creating..." : "Create Order"}
           </Button>
         </DialogFooter>

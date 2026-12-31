@@ -17,6 +17,8 @@ const dateLabel = (value) =>
 export default function CustomerWallet() {
   const { user } = useAuth();
   const [wallet, setWallet] = useState(null);
+  const [wallets, setWallets] = useState([]);
+  const [selectedWalletId, setSelectedWalletId] = useState(null);
   const [transfers, setTransfers] = useState([]);
   const [ledger, setLedger] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -40,14 +42,26 @@ export default function CustomerWallet() {
     else setLoading(true);
 
     try {
-      const { data: walletData, error: walletError } = await supabase
+      const { data: walletRows, error: walletError } = await supabase
         .from("wallets")
         .select("id,user_id,balance,locked_balance,total_received,total_sent,currency,status,frozen_reason,created_at")
         .eq("user_id", user.id)
-        .maybeSingle();
+        .eq("provider_type", "user")
+        .order("currency", { ascending: true });
 
       if (walletError) throw walletError;
-      setWallet(walletData || null);
+      const availableWallets = walletRows || [];
+      setWallets(availableWallets);
+      const selectedWallet =
+        availableWallets.find(item => item.id === selectedWalletId) ||
+        availableWallets.find(item => item.currency === "USD") ||
+        availableWallets[0] ||
+        null;
+      const walletData = selectedWallet;
+      setWallet(walletData);
+      if (walletData && walletData.id !== selectedWalletId) {
+        setSelectedWalletId(walletData.id);
+      }
 
       if (!walletData) {
         setTransfers([]);
@@ -60,6 +74,7 @@ export default function CustomerWallet() {
         supabase.from("wallet_transfers")
           .select("id,sender_user_id,recipient_user_id,amount,currency,status,description,created_at")
           .or(`sender_user_id.eq.${user.id},recipient_user_id.eq.${user.id}`)
+          .eq("currency", walletData.currency)
           .order("created_at", { ascending: false })
           .limit(30),
         supabase.from("wallet_ledger_entries")
@@ -70,6 +85,7 @@ export default function CustomerWallet() {
         supabase.from("wallet_funding_requests")
           .select("id,request_type,rail,amount,currency,status,review_note,created_at")
           .eq("user_id", user.id)
+          .eq("currency", walletData.currency)
           .order("created_at", { ascending: false })
           .limit(20)
       ]);
@@ -87,7 +103,7 @@ export default function CustomerWallet() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.id]);
+  }, [user?.id, selectedWalletId]);
 
   useEffect(() => {
     loadWallet();
@@ -105,7 +121,7 @@ export default function CustomerWallet() {
       toast.error("Your wallet is not active. Contact support.");
       return;
     }
-    if (numericAmount > Number(wallet.balance)) {
+    if (numericAmount > Math.max(0, Number(wallet.balance || 0) - Number(wallet.locked_balance || 0))) {
       toast.error("Insufficient available balance.");
       return;
     }
@@ -159,7 +175,7 @@ export default function CustomerWallet() {
       toast.error("Your wallet is not active. Contact support.");
       return;
     }
-    if (requestType === "withdrawal" && numericAmount > Number(wallet.balance)) {
+    if (requestType === "withdrawal" && numericAmount > Math.max(0, Number(wallet.balance || 0) - Number(wallet.locked_balance || 0))) {
       toast.error("The withdrawal amount exceeds your available balance.");
       return;
     }
@@ -181,7 +197,9 @@ export default function CustomerWallet() {
         p_rail: requestRail,
         p_amount: numericAmount,
         p_destination_details: destinationDetails.trim(),
-        p_idempotency_key: pendingFundingRequest.current.idempotencyKey
+        p_idempotency_key: pendingFundingRequest.current.idempotencyKey,
+        p_wallet_type: "user",
+        p_currency: wallet.currency
       });
       if (error) throw error;
 
@@ -223,10 +241,25 @@ export default function CustomerWallet() {
         </div>
       ) : (
         <>
+          {wallets.length > 1 && (
+            <div className="max-w-xs space-y-2">
+              <Label htmlFor="customer-wallet-currency">Wallet currency</Label>
+              <select
+                id="customer-wallet-currency"
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={wallet.id}
+                onChange={event => setSelectedWalletId(event.target.value)}
+              >
+                {wallets.map(item => (
+                  <option key={item.id} value={item.id}>{item.currency}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-xl border border-primary/20 bg-gradient-to-br from-primary/15 to-card p-6">
               <p className="text-sm text-muted-foreground">Available balance</p>
-              <p className="mt-2 break-all text-3xl font-bold">{money(wallet.balance, wallet.currency)}</p>
+              <p className="mt-2 break-all text-3xl font-bold">{money(Math.max(0, Number(wallet.balance || 0) - Number(wallet.locked_balance || 0)), wallet.currency)}</p>
               <p className="mt-2 text-xs text-muted-foreground">{wallet.currency} · {wallet.status}</p>
             </div>
             <div className="rounded-xl border border-border bg-card p-6">

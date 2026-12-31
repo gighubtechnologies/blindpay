@@ -20,6 +20,8 @@ const dateLabel = value => value ? new Date(value).toLocaleString() : "—";
 export default function ProviderPortal() {
   const { user } = useAuth();
   const [wallet, setWallet] = useState(null);
+  const [wallets, setWallets] = useState([]);
+  const [selectedWalletId, setSelectedWalletId] = useState(null);
   const [requests, setRequests] = useState([]);
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -36,14 +38,26 @@ export default function ProviderPortal() {
     else setLoading(true);
 
     try {
-      const { data: walletData, error: walletError } = await supabase
+      const { data: walletRows, error: walletError } = await supabase
         .from("wallets")
         .select("id,user_id,balance,locked_balance,total_received,total_sent,currency,status,frozen_reason,created_date")
         .eq("user_id", user.id)
-        .maybeSingle();
+        .eq("provider_type", "provider")
+        .order("currency", { ascending: true });
 
       if (walletError) throw walletError;
-      setWallet(walletData || null);
+      const availableWallets = walletRows || [];
+      setWallets(availableWallets);
+      const selectedWallet =
+        availableWallets.find(item => item.id === selectedWalletId) ||
+        availableWallets.find(item => item.currency === "UGX") ||
+        availableWallets[0] ||
+        null;
+      const walletData = selectedWallet;
+      setWallet(walletData);
+      if (walletData && walletData.id !== selectedWalletId) {
+        setSelectedWalletId(walletData.id);
+      }
 
       if (!walletData) {
         setRequests([]);
@@ -56,6 +70,7 @@ export default function ProviderPortal() {
           .from("wallet_funding_requests")
           .select("id,request_type,rail,amount,currency,status,review_note,created_at")
           .eq("user_id", user.id)
+          .eq("currency", walletData.currency)
           .order("created_at", { ascending: false })
           .limit(10),
         supabase
@@ -77,7 +92,7 @@ export default function ProviderPortal() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.id]);
+  }, [user?.id, selectedWalletId]);
 
   useEffect(() => {
     load();
@@ -117,12 +132,28 @@ export default function ProviderPortal() {
         </div>
       </div>
 
+      {wallets.length > 1 && (
+        <div className="space-y-2">
+          <Label htmlFor="provider-wallet-currency">Wallet currency</Label>
+          <select
+            id="provider-wallet-currency"
+            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+            value={wallet.id}
+            onChange={event => setSelectedWalletId(event.target.value)}
+          >
+            {wallets.map(item => (
+              <option key={item.id} value={item.id}>{item.currency}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
       <div className="bg-gradient-to-br from-primary/20 to-transparent border border-primary/20 rounded-2xl p-6">
         <p className="text-sm text-muted-foreground">Welcome,</p>
         <h2 className="text-xl font-bold">Provider</h2>
         <p className="text-xs text-muted-foreground mt-3 mb-1">Available Credit</p>
         <p className="text-3xl font-extrabold font-mono">
-          {money(wallet?.balance || 0, wallet?.currency || "USD")}
+          {money(Math.max(0, Number(wallet?.balance || 0) - Number(wallet?.locked_balance || 0)), wallet?.currency || "USD")}
         </p>
         <p className="mt-2 text-xs text-muted-foreground">
           {wallet ? `${wallet.currency} · ${wallet.status}` : "No wallet is linked to this account"}
@@ -211,7 +242,7 @@ function WithdrawScreen({ wallet, onBack, onDone }) {
       toast.error("Enter a valid withdrawal amount.");
       return;
     }
-    if (numericAmount > Number(wallet.balance)) {
+    if (numericAmount > Math.max(0, Number(wallet.balance || 0) - Number(wallet.locked_balance || 0))) {
       toast.error("The withdrawal amount exceeds your available balance.");
       return;
     }
@@ -236,6 +267,8 @@ function WithdrawScreen({ wallet, onBack, onDone }) {
         p_amount: numericAmount,
         p_destination_details: destination.trim(),
         p_idempotency_key: pendingRequest.current.idempotencyKey,
+        p_wallet_type: "provider",
+        p_currency: wallet.currency,
       });
       if (error) throw error;
 
@@ -261,14 +294,14 @@ function WithdrawScreen({ wallet, onBack, onDone }) {
 
       <div className="rounded-xl border border-border bg-card p-5">
         <p className="text-sm text-muted-foreground">Available balance</p>
-        <p className="mt-1 text-2xl font-bold">{money(wallet?.balance || 0, wallet?.currency || "USD")}</p>
+        <p className="mt-1 text-2xl font-bold">{money(Math.max(0, Number(wallet?.balance || 0) - Number(wallet?.locked_balance || 0)), wallet?.currency || "USD")}</p>
       </div>
 
       {!wallet || wallet.status !== "active" ? (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
           Your wallet is unavailable for withdrawals. Please contact support.
         </div>
-      ) : Number(wallet.balance || 0) <= 0 ? (
+      ) : Math.max(0, Number(wallet.balance || 0) - Number(wallet.locked_balance || 0)) <= 0 ? (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
           Your available balance is zero. Add funds before requesting a withdrawal.
         </div>
@@ -293,7 +326,7 @@ function WithdrawScreen({ wallet, onBack, onDone }) {
               id="provider-withdraw-amount"
               type="number"
               min="0.01"
-              max={Number(wallet.balance)}
+              max={Math.max(0, Number(wallet.balance || 0) - Number(wallet.locked_balance || 0))}
               step="0.01"
               required
               value={amount}

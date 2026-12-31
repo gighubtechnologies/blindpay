@@ -208,6 +208,16 @@ export default function KYC() {
   }
 
   async function updateStatus(id, status) {
+    if (role !== "admin" || !user?.id) {
+      toast.error("Only administrators can review KYC submissions");
+      return;
+    }
+
+    if (!["verified", "rejected"].includes(status)) {
+      toast.error("Invalid KYC review status");
+      return;
+    }
+
     setSaving(true);
 
     const { error } = await supabase
